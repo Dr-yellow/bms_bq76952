@@ -101,16 +101,19 @@ int main(void) {
   BQ76952_WakeupInit();
   BQ_I2C_Init();
 
-  debug_printf("[1] TS2 wakeup pulse...\r\n");
-  if (BQ76952_Wakeup() != BQ_WAKEUP_OK) {
-    debug_printf("[ERROR] TS2 did not pull low/release correctly. PB5=%d\r\n",
-                 (int)BQ76952_GetWakePinLevel());
-    while (1) {
-      HAL_Delay(1000U);
+  debug_printf("[1] Wake pulse: PB5 HIGH -> Q18 ON -> TS2 LOW...\\r\\n");
+  {
+    BQ_WakeupStatus_t wake_status = BQ76952_Wakeup();
+    if (wake_status != BQ_WAKEUP_OK) {
+      debug_printf("[ERROR] Wake control GPIO failed, status=%d PB5=%d\\r\\n",
+                   (int)wake_status, (int)BQ76952_GetWakePinLevel());
+      while (1) {
+        HAL_Delay(1000U);
+      }
     }
   }
 
-  debug_printf("[OK] TS2 released. PB5=%d\r\n",
+  debug_printf("[OK] Wake pulse completed. PB5=%d (idle LOW; Q18 OFF)\\r\\n",
                (int)BQ76952_GetWakePinLevel());
 
   debug_printf("[2] Polling BQ76952 status (up to 5 seconds)...\r\n");
