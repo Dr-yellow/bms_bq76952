@@ -133,51 +133,59 @@ uint8_t I2C_WriteReg(uint8_t reg_addr, uint8_t *reg_data, uint8_t count) {
     return 0;
   }
 #else
+  if ((reg_data == NULL) || (count == 0U) || (count > MAX_BUFFER_SIZE)) {
+    return 1U;
+  }
   return IIC1_write_n_bytes(reg_addr, reg_data, count);
 #endif
 }
 int I2C_ReadReg(uint8_t reg_addr, uint8_t *reg_data, uint8_t count) {
-  unsigned int RX_CRC_Fail =
-      0; // reset to 0. If in CRC Mode and CRC fails, this will be incremented.
-  uint8_t RX_Buffer[MAX_BUFFER_SIZE] = {0x00, 0x00, 0x00, 0x00, 0x00,
-                                        0x00, 0x00, 0x00, 0x00, 0x00};
-  // uint8_t AA;
+  if ((reg_data == NULL) || (count == 0U) || (count > MAX_BUFFER_SIZE)) {
+    return -1;
+  }
+
 #if CRC_Mode
+  /* CRC mode uses hardware I2C and must remain disabled until that path is
+   * intentionally configured and verified for this board. */
   {
-    uint8_t crc_count = 0;
-    uint8_t ReceiveBuffer[10] = {0x00, 0x00, 0x00, 0x00, 0x00,
-                                 0x00, 0x00, 0x00, 0x00, 0x00};
-    crc_count = count * 2;
-    unsigned int j;
-    unsigned int i;
-    unsigned char CRCc = 0;
-    uint8_t temp_crc_buffer[3];
+    uint8_t crc_count = (uint8_t)(count * 2U);
+    uint8_t receive_buffer[MAX_BUFFER_SIZE * 2U];
+    uint8_t crc_first[4];
+    uint8_t crc_temp[1];
+    uint8_t i;
+    uint8_t j = 2U;
 
-    HAL_I2C_Mem_Read(&hi2c1, DEV_ADDR, reg_addr, 1, ReceiveBuffer, crc_count,
-                     1000);
-    uint8_t crc1stByteBuffer[4] = {0x10, reg_addr, 0x11, ReceiveBuffer[0]};
-    CRCc = CRC8(crc1stByteBuffer, 4);
-    if (CRCc != ReceiveBuffer[1]) {
-      RX_CRC_Fail += 1;
+    if (HAL_I2C_Mem_Read(&hi2c1, DEV_ADDR, reg_addr, 1,
+                         receive_buffer, crc_count, 1000) != HAL_OK) {
+      return -2;
     }
-    RX_Buffer[0] = ReceiveBuffer[0];
 
-    j = 2;
-    for (i = 1; i < count; i++) {
-      RX_Buffer[i] = ReceiveBuffer[j];
-      temp_crc_buffer[0] = ReceiveBuffer[j];
-      j = j + 1;
-      CRCc = CRC8(temp_crc_buffer, 1);
-      if (CRCc != ReceiveBuffer[j])
-        RX_CRC_Fail += 1;
-      j = j + 1;
+    crc_first[0] = 0x10U;
+    crc_first[1] = reg_addr;
+    crc_first[2] = 0x11U;
+    crc_first[3] = receive_buffer[0];
+    if (CRC8(crc_first, 4U) != receive_buffer[1]) {
+      return -3;
     }
-    CopyArray(RX_Buffer, reg_data, crc_count);
+
+    reg_data[0] = receive_buffer[0];
+    for (i = 1U; i < count; i++) {
+      reg_data[i] = receive_buffer[j];
+      crc_temp[0] = receive_buffer[j++];
+      if (CRC8(crc_temp, 1U) != receive_buffer[j++]) {
+        return -3;
+      }
+    }
   }
 #else
-  I2C1_ReadByte(reg_data, count, reg_addr, DEV_ADDR);
-
+  {
+    uint8_t status = IIC1_read_n_bytes(reg_addr, reg_data, count);
+    if (status != 0U) {
+      return (int)status;
+    }
+  }
 #endif
+
   return 0;
 }
 
