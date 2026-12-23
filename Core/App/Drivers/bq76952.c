@@ -10,60 +10,66 @@
 #define BQ76952_ALARM_INITCOMP_MASK      (1U << 9)
 #define BQ76952_ALARM_WAKE_MASK          (1U << 0)
 
+static BQ_I2C_Stage_t s_last_i2c_stage = BQ_I2C_STAGE_NONE;
+static BQ_I2C_Status_t s_last_i2c_error = BQ_I2C_OK;
+
+BQ_I2C_Stage_t BQ76952_GetLastI2CStage(void) { return s_last_i2c_stage; }
+BQ_I2C_Status_t BQ76952_GetLastI2CError(void) { return s_last_i2c_error; }
+
+const char *BQ76952_I2CStageString(BQ_I2C_Stage_t stage)
+{
+    switch (stage) {
+    case BQ_I2C_STAGE_START: return "START";
+    case BQ_I2C_STAGE_DEVICE_WRITE: return "DEVICE_WRITE_0x10";
+    case BQ_I2C_STAGE_COMMAND: return "COMMAND";
+    case BQ_I2C_STAGE_REPEATED_START: return "REPEATED_START";
+    case BQ_I2C_STAGE_DEVICE_READ: return "DEVICE_READ_0x11";
+    case BQ_I2C_STAGE_READ_LOW: return "READ_LOW";
+    case BQ_I2C_STAGE_READ_HIGH: return "READ_HIGH";
+    default: return "NONE";
+    }
+}
+
 static BQ_Status_t BQ76952_ReadWordInternal(uint8_t command, uint16_t *value)
 {
-    uint8_t low = 0U;
-    uint8_t high = 0U;
-    BQ_I2C_Status_t i2c_status;
+    uint8_t low = 0U, high = 0U;
+    BQ_I2C_Status_t io;
 
-    if (value == NULL) {
-        return BQ_STATUS_ERR_PARAM;
-    }
+    s_last_i2c_stage = BQ_I2C_STAGE_NONE;
+    s_last_i2c_error = BQ_I2C_OK;
+    if (value == NULL) { s_last_i2c_error = BQ_I2C_ERR_PARAM; return BQ_STATUS_ERR_PARAM; }
 
-    i2c_status = BQ_I2C_Start();
-    if (i2c_status != BQ_I2C_OK) {
-        return BQ_STATUS_ERR_I2C;
-    }
+    s_last_i2c_stage = BQ_I2C_STAGE_START;
+    io = BQ_I2C_Start();
+    if (io != BQ_I2C_OK) { s_last_i2c_error = io; return BQ_STATUS_ERR_I2C; }
 
-    i2c_status = BQ_I2C_WriteByte(BQ76952_I2C_WRITE_ADDR);
-    if (i2c_status != BQ_I2C_OK) {
-        BQ_I2C_Stop();
-        return BQ_STATUS_ERR_I2C;
-    }
+    s_last_i2c_stage = BQ_I2C_STAGE_DEVICE_WRITE;
+    io = BQ_I2C_WriteByte(BQ76952_I2C_WRITE_ADDR);
+    if (io != BQ_I2C_OK) { s_last_i2c_error = io; BQ_I2C_Stop(); return BQ_STATUS_ERR_I2C; }
 
-    i2c_status = BQ_I2C_WriteByte(command);
-    if (i2c_status != BQ_I2C_OK) {
-        BQ_I2C_Stop();
-        return BQ_STATUS_ERR_I2C;
-    }
+    s_last_i2c_stage = BQ_I2C_STAGE_COMMAND;
+    io = BQ_I2C_WriteByte(command);
+    if (io != BQ_I2C_OK) { s_last_i2c_error = io; BQ_I2C_Stop(); return BQ_STATUS_ERR_I2C; }
 
-    /* Repeated START: command read transaction. */
-    i2c_status = BQ_I2C_Start();
-    if (i2c_status != BQ_I2C_OK) {
-        BQ_I2C_Stop();
-        return BQ_STATUS_ERR_I2C;
-    }
+    s_last_i2c_stage = BQ_I2C_STAGE_REPEATED_START;
+    io = BQ_I2C_Start();
+    if (io != BQ_I2C_OK) { s_last_i2c_error = io; BQ_I2C_Stop(); return BQ_STATUS_ERR_I2C; }
 
-    i2c_status = BQ_I2C_WriteByte(BQ76952_I2C_READ_ADDR);
-    if (i2c_status != BQ_I2C_OK) {
-        BQ_I2C_Stop();
-        return BQ_STATUS_ERR_I2C;
-    }
+    s_last_i2c_stage = BQ_I2C_STAGE_DEVICE_READ;
+    io = BQ_I2C_WriteByte(BQ76952_I2C_READ_ADDR);
+    if (io != BQ_I2C_OK) { s_last_i2c_error = io; BQ_I2C_Stop(); return BQ_STATUS_ERR_I2C; }
 
-    i2c_status = BQ_I2C_ReadByte(&low, 1U);
-    if (i2c_status != BQ_I2C_OK) {
-        BQ_I2C_Stop();
-        return BQ_STATUS_ERR_I2C;
-    }
+    s_last_i2c_stage = BQ_I2C_STAGE_READ_LOW;
+    io = BQ_I2C_ReadByte(&low, 1U);
+    if (io != BQ_I2C_OK) { s_last_i2c_error = io; BQ_I2C_Stop(); return BQ_STATUS_ERR_I2C; }
 
-    i2c_status = BQ_I2C_ReadByte(&high, 0U);
-    if (i2c_status != BQ_I2C_OK) {
-        BQ_I2C_Stop();
-        return BQ_STATUS_ERR_I2C;
-    }
+    s_last_i2c_stage = BQ_I2C_STAGE_READ_HIGH;
+    io = BQ_I2C_ReadByte(&high, 0U);
+    if (io != BQ_I2C_OK) { s_last_i2c_error = io; BQ_I2C_Stop(); return BQ_STATUS_ERR_I2C; }
 
     BQ_I2C_Stop();
     *value = (uint16_t)(((uint16_t)high << 8) | low);
+    s_last_i2c_stage = BQ_I2C_STAGE_NONE;
     return BQ_STATUS_OK;
 }
 
