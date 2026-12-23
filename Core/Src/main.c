@@ -101,11 +101,11 @@ int main(void) {
   BQ76952_WakeupInit();
   BQ_I2C_Init();
 
-  debug_printf("[1] Wake pulse: PB5 HIGH -> Q18 ON -> TS2 LOW...\\r\\n");
+  debug_printf("[1] Wake pulse: PB5 open-drain LOW then release...\r\n");
   {
     BQ_WakeupStatus_t wake_status = BQ76952_Wakeup();
     if (wake_status != BQ_WAKEUP_OK) {
-      debug_printf("[ERROR] Wake control GPIO failed, status=%d PB5=%d\\r\\n",
+      debug_printf("[ERROR] Wake control GPIO failed, status=%d PB5=%d\r\n",
                    (int)wake_status, (int)BQ76952_GetWakePinLevel());
       while (1) {
         HAL_Delay(1000U);
@@ -113,7 +113,7 @@ int main(void) {
     }
   }
 
-  debug_printf("[OK] Wake pulse completed. PB5=%d (idle LOW; Q18 OFF)\\r\\n",
+  debug_printf("[OK] PB5 sampled LOW during pulse. After release PB5=%d\r\n",
                (int)BQ76952_GetWakePinLevel());
 
   debug_printf("[2] I2C bus electrical check...\r\n");
