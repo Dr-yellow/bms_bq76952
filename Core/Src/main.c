@@ -23,9 +23,7 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-#include "Com_debug.h"
 #include "bms_app.h"
-#include "bq76952.h"
 #include "bq76952_i2c.h"
 
 
@@ -94,8 +92,8 @@ int main(void) {
   MX_GPIO_Init();
   MX_USART1_UART_Init();
   /* USER CODE BEGIN 2 */
-  debug_printf("\r\n====================================\r\n");
-  debug_printf(" BQ76952 WAKEUP / STATUS TEST\r\n");
+  BQ_I2C_Init(); //软件i2c初始化
+
   bms_app_init();
   /* USER CODE END 2 */
 

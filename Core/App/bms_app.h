@@ -3,7 +3,6 @@
 
 #include "Com_debug.h"
 #include "bq76952.h"
-#include "bq76952_i2c.h"
 #include "gpio.h"
 #include "bq76952_wakeup.h"
 
