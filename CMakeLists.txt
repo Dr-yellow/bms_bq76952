@@ -47,23 +47,15 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user sources here
         Core/App/Debug/Com_debug.c
         Core/App/Debug/Com_debug.h
-        Core/App/Drivers/delay.c
-        Core/App/Drivers/delay.h
-        Core/App/Drivers/IO_CTRL.c
-        Core/App/Drivers/IO_CTRL.h
-        Core/App/Drivers/i2c1.c
-        Core/App/Drivers/i2c1.h
-        Core/App/Drivers/drv_softi2c_bq769x0.c
-        Core/App/Drivers/drv_softi2c_bq769x0.h
-        # Core/App/Drivers/wdg.c
-        # Core/App/Drivers/timer.c
+
+
 )
 
 # Add include paths
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user defined include paths
     Core/App/Debug
-    Core/App/Drivers
+
 )
 
 # Add project symbols (macros)
