@@ -61,6 +61,17 @@ uint32_t AccumulatedCharge_Int;  // in BQ769x2_READPASSQ func
 uint32_t AccumulatedCharge_Frac; // in BQ769x2_READPASSQ func
 uint32_t AccumulatedCharge_Time; // in BQ769x2_READPASSQ func
 
+typedef enum
+{
+    BQ_OK = 0,
+    BQ_ERR_PARAM,
+    BQ_ERR_START,
+    BQ_ERR_ADDR_NACK,
+    BQ_ERR_REG_NACK,
+    BQ_ERR_DATA_NACK,
+    BQ_ERR_TIMEOUT,
+    BQ_ERR_CRC
+} BQ_Status_t;
 void BQ769x2_Init();
 
 // 三元锂和磷酸铁锂区别看标称电压,三元锂:3.6V或3.7V
