@@ -5,7 +5,8 @@
 
 typedef enum {
     BQ_WAKEUP_OK = 0,
-    BQ_WAKEUP_ERR_PIN_STUCK_LOW
+    BQ_WAKEUP_ERR_ASSERT_HIGH,
+    BQ_WAKEUP_ERR_DEASSERT_LOW
 } BQ_WakeupStatus_t;
 
 void BQ76952_WakeupInit(void);
