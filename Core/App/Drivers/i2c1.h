@@ -45,7 +45,6 @@ FunctionalState I2C1_WriteByte(uint8_t SendByte, uint16_t WriteAddress,
 FunctionalState I2C1_ReadByte(uint8_t *pBuffer, uint16_t length,
                               uint16_t ReadAddress, uint8_t DeviceAddress);
 u8 IIC1_read_one_byte(u16 ReadAddr);
-u8 IIC1_read_n_bytes(u16 ReadAddr, u8 *pData, u8 Len);
 void IIC1_write_one_byte(u16 WriteAddr, u8 DataToWrite);
 void IIC1_write_one_byte_CRC(u16 WriteAddr, u16 DataToWrite);
 u8 IIC1_read_one_byte(u16 ReadAddr);
