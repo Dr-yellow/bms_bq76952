@@ -323,65 +323,19 @@ u8 IIC1_write_n_bytes22(u16 WriteAddr, u8 *pData, u8 Len) {
   return 0;
 }
 
-/*
- * Read consecutive BQ76952 command/register bytes.
- * Return 0 on success; non-zero values identify the failed bus phase.
- */
-u8 IIC1_read_n_bytes(u16 ReadAddr, u8 *pData, u8 Len) {
-  u8 i;
-
-  if ((pData == NULL) || (Len == 0U)) {
-    return 1U;
-  }
-
-  if (!I2C1_Start()) {
-    I2C1_Stop();
-    return 2U;
-  }
-
-  /* BQ76952 7-bit address 0x08: write byte 0x10. */
-  I2C1_SendByte(0x10U);
-  if (!I2C1_WaitAck()) {
-    I2C1_Stop();
-    return 3U;
-  }
-
-  I2C1_SendByte((u8)(ReadAddr & 0xFFU));
-  if (!I2C1_WaitAck()) {
-    I2C1_Stop();
-    return 4U;
-  }
-
-  /* Repeated START followed by read address 0x11. */
-  if (!I2C1_Start()) {
-    I2C1_Stop();
-    return 5U;
-  }
-
-  I2C1_SendByte(0x11U);
-  if (!I2C1_WaitAck()) {
-    I2C1_Stop();
-    return 6U;
-  }
-
-  for (i = 0U; i < Len; i++) {
-    pData[i] = I2C1_ReceiveByte();
-    if (i < (u8)(Len - 1U)) {
-      I2C1_Ack();
-    } else {
-      I2C1_NoAck();
-    }
-  }
-
-  I2C1_Stop();
-  return 0U;
-}
-
-/* Legacy API; use IIC1_read_n_bytes() when status is required. */
 u8 IIC1_read_one_byte(u16 ReadAddr) {
-  u8 value = 0U;
-  (void)IIC1_read_n_bytes(ReadAddr, &value, 1U);
-  return value;
+  u8 temp = 0;
+  I2C1_Start();
+  I2C1_SendByte(0x10); // BQ769x2 write address
+  I2C1_WaitAck();
+  I2C1_SendByte(ReadAddr); // Register address
+  I2C1_WaitAck();
+  I2C1_Start();
+  I2C1_SendByte(0x11); // BQ769x2 read address
+  I2C1_WaitAck();
+  temp = I2C1_ReceiveByte();
+  I2C1_Stop();
+  return temp;
 }
 
 /**
@@ -423,50 +377,27 @@ FunctionalState I2C1_WriteByte(uint8_t SendByte, uint16_t WriteAddress,
  */
 FunctionalState I2C1_ReadByte(uint8_t *pBuffer, uint16_t length,
                               uint16_t ReadAddress, uint8_t DeviceAddress) {
-  if ((pBuffer == NULL) || (length == 0U)) {
+  if (!I2C1_Start())
     return DISABLE;
-  }
-
-  if (!I2C1_Start()) {
-    I2C1_Stop();
-    return DISABLE;
-  }
-
-  I2C1_SendByte((uint8_t)((((ReadAddress & 0x0700U) >> 7) |
-                           DeviceAddress) & 0xFEU));
+  I2C1_SendByte((((ReadAddress & 0x0700) >> 7) | DeviceAddress) & 0xFFFE);
   if (!I2C1_WaitAck()) {
     I2C1_Stop();
     return DISABLE;
   }
-
-  I2C1_SendByte((uint8_t)(ReadAddress & 0x00FFU));
-  if (!I2C1_WaitAck()) {
-    I2C1_Stop();
-    return DISABLE;
-  }
-
-  if (!I2C1_Start()) {
-    I2C1_Stop();
-    return DISABLE;
-  }
-
-  I2C1_SendByte((uint8_t)(((ReadAddress & 0x0700U) >> 7) |
-                          DeviceAddress | 0x01U));
-  if (!I2C1_WaitAck()) {
-    I2C1_Stop();
-    return DISABLE;
-  }
-
-  while (length > 0U) {
-    *pBuffer++ = I2C1_ReceiveByte();
-    if (length == 1U) {
+  I2C1_SendByte((uint8_t)(ReadAddress & 0x00FF));
+  I2C1_WaitAck();
+  I2C1_Start();
+  I2C1_SendByte(((ReadAddress & 0x0700) >> 7) | DeviceAddress | 0x0001);
+  I2C1_WaitAck();
+  while (length) {
+    *pBuffer = I2C1_ReceiveByte();
+    if (length == 1)
       I2C1_NoAck();
-    } else {
+    else
       I2C1_Ack();
-    }
+    pBuffer++;
     length--;
   }
-
   I2C1_Stop();
   return ENABLE;
 }
