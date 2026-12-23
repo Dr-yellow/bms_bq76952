@@ -2,19 +2,18 @@
 
 void bms_app_init(void) {
 
-  HAL_Delay(100);
+  Delay_ms(100);
 
-  debug_printf("Partial 22222 reset done\r\n");
+  debug_printf("Partial reset done\r\n");
 
   // /* 拉低 TS2/WAKE 再从 SHUTDOWN 唤醒 */
   WAKEUP_ONOFF(0);
-  // Delay_ms(100);
-  HAL_Delay(100);
+
+  Delay_ms(100);
 
   debug_printf("WAKE low: PB5=%d\r\n", HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_5));
   WAKEUP_ONOFF(1); // 开漏释放 WAKE 引脚
-                   // Delay_ms(10);
-  HAL_Delay(10);
+  Delay_ms(10);
 
   debug_printf("WAKE released: PB5=%d SHUT=%d FETOFF=%d\r\n",
                HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_5),
@@ -24,8 +23,8 @@ void bms_app_init(void) {
   SHUT_ONOFF(0);   // RST_SHUT pin set low
   FETOFF_ONOFF(0); // DFETOFF pin (BOTHOFF) set low, release BOTHOFF, keep FETs
   debug_printf("Partial reset done----33333\r\n");
-  // Delay_ms(300);   // 等待 BQ76952 完成启动后再发起 I2C 通信
-  HAL_Delay(300);
+
+  Delay_ms(300); // 等待 BQ76952 完成启动后再发起 I2C 通信
 
   debug_printf("[1] Wake pulse: PB5 open-drain LOW then release...\r\n");
   {
@@ -34,7 +33,7 @@ void bms_app_init(void) {
       debug_printf("[ERROR] Wake control GPIO failed, status=%d PB5=%d\r\n",
                    (int)wake_status, (int)BQ76952_GetWakePinLevel());
       while (1) {
-        HAL_Delay(1000U);
+        Delay_ms(1000U);
       }
     }
   }
@@ -89,7 +88,7 @@ void bms_app_init(void) {
                      bq_state.battery_status, bq_state.is_awake,
                      (int)bq_status);
       }
-      HAL_Delay(100U);
+      Delay_ms(100U);
     }
     if (reported == 0U)
       debug_printf("[TIMEOUT] BQ76952 state not confirmed.\r\n");

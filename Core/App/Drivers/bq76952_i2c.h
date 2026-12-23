@@ -2,6 +2,7 @@
 #define BQ76952_I2C_H
 
 #include "stm32f1xx_hal.h"
+#include "delay.h"
 
 typedef enum {
     BQ_I2C_OK = 0,

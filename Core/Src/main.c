@@ -25,7 +25,7 @@
 /* USER CODE BEGIN Includes */
 #include "bms_app.h"
 #include "bq76952_i2c.h"
-
+#include "delay.h"
 
 /* USER CODE END Includes */
 
@@ -92,7 +92,8 @@ int main(void) {
   MX_GPIO_Init();
   MX_USART1_UART_Init();
   /* USER CODE BEGIN 2 */
-  BQ_I2C_Init(); //软件i2c初始化
+  Delay_Init();//定时器初始化
+  BQ_I2C_Init(); // 软件i2c初始化
 
   bms_app_init();
   /* USER CODE END 2 */
