@@ -47,9 +47,11 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user sources here
         Core/App/Debug/Com_debug.c
         Core/App/Debug/Com_debug.h
-        Core/App/Drivers/bq76952_wakeup.c
         Core/App/Drivers/bq76952_i2c.c
         Core/App/Drivers/bq76952.c
+        Core/App/bms_app.c
+        Core/App/bms_app.h
+        Core/App/Drivers/bq76952_wakeup.c
 
 
 )
@@ -59,6 +61,7 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user defined include paths
     Core/App/Debug
     Core/App/Drivers
+    Core/App
 
 )
 
