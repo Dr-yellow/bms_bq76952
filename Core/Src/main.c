@@ -25,6 +25,9 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "Com_debug.h"
+#include "bq76952_wakeup.h"
+#include "bq76952_i2c.h"
+#include "bq76952.h"
 
 /* USER CODE END Includes */
 
@@ -91,7 +94,63 @@ int main(void) {
   MX_GPIO_Init();
   MX_USART1_UART_Init();
   /* USER CODE BEGIN 2 */
-  debug_printf("hallo bms\r\n");
+  debug_printf("\r\n====================================\r\n");
+  debug_printf(" BQ76952 WAKEUP / STATUS TEST\r\n");
+  debug_printf("====================================\r\n");
+
+  BQ76952_WakeupInit();
+  BQ_I2C_Init();
+
+  debug_printf("[1] TS2 wakeup pulse...\r\n");
+  if (BQ76952_Wakeup() != BQ_WAKEUP_OK) {
+    debug_printf("[ERROR] TS2 did not pull low/release correctly. PB5=%d\r\n",
+                 (int)BQ76952_GetWakePinLevel());
+    while (1) {
+      HAL_Delay(1000U);
+    }
+  }
+
+  debug_printf("[OK] TS2 released. PB5=%d\r\n",
+               (int)BQ76952_GetWakePinLevel());
+
+  debug_printf("[2] Polling BQ76952 status (up to 5 seconds)...\r\n");
+  {
+    BQ_State_t bq_state;
+    BQ_Status_t bq_status;
+    uint8_t retry;
+    uint8_t reported = 0U;
+
+    for (retry = 0U; retry < 50U; retry++) {
+      bq_status = BQ76952_GetState(&bq_state);
+
+      if ((retry % 5U) == 0U || bq_status == BQ_STATUS_OK) {
+        debug_printf("BatteryStatus=0x%04X AlarmRaw=0x%04X "
+                     "Awake=%u INITCOMP=%u WAKE=%u Result=%d\r\n",
+                     bq_state.battery_status,
+                     bq_state.alarm_raw_status,
+                     bq_state.is_awake,
+                     bq_state.init_complete,
+                     bq_state.wake_flag,
+                     (int)bq_status);
+      }
+
+      if (bq_status == BQ_STATUS_OK) {
+        debug_printf("[SUCCESS] BQ76952 awake and initialization complete.\r\n");
+        reported = 1U;
+        break;
+      }
+
+      if (bq_status == BQ_STATUS_ERR_I2C) {
+        debug_printf("[WARN] I2C transaction failed; retrying.\r\n");
+      }
+
+      HAL_Delay(100U);
+    }
+
+    if (reported == 0U) {
+      debug_printf("[TIMEOUT] BQ76952 state not fully confirmed.\r\n");
+    }
+  }
 
   /* USER CODE END 2 */
 
