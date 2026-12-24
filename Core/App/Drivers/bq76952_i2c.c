@@ -204,3 +204,56 @@ BQ_I2C_Status_t BQ_I2C_ReadByte(uint8_t *data, uint8_t master_ack) {
   *data = value;
   return BQ_I2C_OK;
 }
+
+static BQ_I2C_Stage_t read_stage = BQ_I2C_STAGE_NONE;
+static BQ_I2C_Status_t read_error = BQ_I2C_OK;
+
+BQ_I2C_Status_t BQ_I2C_GetReadError(BQ_I2C_Stage_t *stage) {
+  if (stage != NULL) {
+    *stage = read_stage;
+  }
+  return read_error;
+}
+
+FunctionalState I2C1_ReadByte(uint8_t *pBuffer, uint16_t length,
+                              uint16_t ReadAddress, uint8_t DeviceAddress) {
+  const uint8_t address = (uint8_t)((DeviceAddress & 0xFEU) |
+                                    ((ReadAddress & 0x0700U) >> 7));
+  if (pBuffer == NULL || length == 0U) {
+    read_stage = BQ_I2C_STAGE_NONE;
+    read_error = BQ_I2C_ERR_PARAM;
+    return DISABLE;
+  }
+
+  read_stage = BQ_I2C_STAGE_START;
+  read_error = BQ_I2C_Start();
+  if (read_error != BQ_I2C_OK) return DISABLE;
+
+  /* WriteByte checks the slave ACK on each transmitted byte. */
+  read_stage = BQ_I2C_STAGE_DEVICE_WRITE;
+  read_error = BQ_I2C_WriteByte(address);
+  if (read_error != BQ_I2C_OK) goto stop;
+
+  read_stage = BQ_I2C_STAGE_COMMAND;
+  read_error = BQ_I2C_WriteByte((uint8_t)ReadAddress);
+  if (read_error != BQ_I2C_OK) goto stop;
+
+  read_stage = BQ_I2C_STAGE_REPEATED_START;
+  read_error = BQ_I2C_Start();
+  if (read_error != BQ_I2C_OK) goto stop;
+
+  read_stage = BQ_I2C_STAGE_DEVICE_READ;
+  read_error = BQ_I2C_WriteByte(address | 1U);
+  if (read_error != BQ_I2C_OK) goto stop;
+
+  for (uint16_t i = 0U; i < length; ++i) {
+    read_stage = i == 0U ? BQ_I2C_STAGE_READ_LOW : BQ_I2C_STAGE_READ_HIGH;
+    read_error = BQ_I2C_ReadByte(&pBuffer[i], i + 1U < length);
+    if (read_error != BQ_I2C_OK) goto stop;
+  }
+  read_stage = BQ_I2C_STAGE_NONE;
+
+stop:
+  BQ_I2C_Stop();
+  return read_error == BQ_I2C_OK ? ENABLE : DISABLE;
+}

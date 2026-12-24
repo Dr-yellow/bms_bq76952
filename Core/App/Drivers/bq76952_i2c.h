@@ -12,6 +12,25 @@ typedef enum {
     BQ_I2C_ERR_NACK
 } BQ_I2C_Status_t;
 
+typedef enum {
+    BQ_I2C_STAGE_NONE = 0,
+    BQ_I2C_STAGE_START,
+    BQ_I2C_STAGE_DEVICE_WRITE,
+    BQ_I2C_STAGE_COMMAND,
+    BQ_I2C_STAGE_REPEATED_START,
+    BQ_I2C_STAGE_DEVICE_READ,
+    BQ_I2C_STAGE_READ_LOW,
+    BQ_I2C_STAGE_READ_HIGH,
+    BQ_I2C_STAGE_WRITE_LOW,
+    BQ_I2C_STAGE_WRITE_HIGH,
+    BQ_I2C_STAGE_WRITE_DATA
+} BQ_I2C_Stage_t;
+
+/* DeviceAddress is the wire address. For BQ76952 use 0x10 and an 8-bit command. */
+FunctionalState I2C1_ReadByte(uint8_t *pBuffer, uint16_t length,
+                              uint16_t ReadAddress, uint8_t DeviceAddress);
+BQ_I2C_Status_t BQ_I2C_GetReadError(BQ_I2C_Stage_t *stage);
+
 void BQ_I2C_Init(void);
 BQ_I2C_Status_t BQ_I2C_Start(void);
 void BQ_I2C_Stop(void);

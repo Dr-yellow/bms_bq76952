@@ -3,7 +3,6 @@
 
 /* Direct command addresses from the BQ76952 technical reference manual. */
 #define BQ76952_I2C_WRITE_ADDR  0x10U
-#define BQ76952_I2C_READ_ADDR   0x11U
 #define BQ76952_CMD_BATTERY_STATUS 0x12U
 #define BQ76952_CMD_ALARM_RAW_STATUS 0x64U
 
@@ -101,11 +100,16 @@ BQ_Status_t BQ76952_WriteWord(uint8_t command, uint16_t value)
     return IIC1_write_n_bytes(command, data, 2U) == 0U ? BQ_STATUS_OK : BQ_STATUS_ERR_I2C;
 }
 
+static BQ_Status_t BQ76952_ReadBytes(uint8_t command, uint8_t *data, uint16_t length)
+{
+    FunctionalState result = I2C1_ReadByte(data, length, command, BQ76952_I2C_WRITE_ADDR);
+    s_last_i2c_error = BQ_I2C_GetReadError(&s_last_i2c_stage);
+    return result == ENABLE ? BQ_STATUS_OK : BQ_STATUS_ERR_I2C;
+}
+
 BQ_Status_t BQ76952_ReadWord(uint8_t command, uint16_t *value)
 {
-    uint8_t low = 0U, high = 0U;
-    BQ_I2C_Status_t io;
-    BQ_Status_t status;
+    uint8_t data[2];
 
     if (value == NULL) {
         s_last_i2c_stage = BQ_I2C_STAGE_NONE;
@@ -113,28 +117,10 @@ BQ_Status_t BQ76952_ReadWord(uint8_t command, uint16_t *value)
         return BQ_STATUS_ERR_PARAM;
     }
 
-    status = BQ76952_BeginCommand(command);
-    if (status != BQ_STATUS_OK) { return status; }
-
-    s_last_i2c_stage = BQ_I2C_STAGE_REPEATED_START;
-    io = BQ_I2C_Start();
-    if (io != BQ_I2C_OK) { s_last_i2c_error = io; BQ_I2C_Stop(); return BQ_STATUS_ERR_I2C; }
-
-    s_last_i2c_stage = BQ_I2C_STAGE_DEVICE_READ;
-    io = BQ_I2C_WriteByte(BQ76952_I2C_READ_ADDR);
-    if (io != BQ_I2C_OK) { s_last_i2c_error = io; BQ_I2C_Stop(); return BQ_STATUS_ERR_I2C; }
-
-    s_last_i2c_stage = BQ_I2C_STAGE_READ_LOW;
-    io = BQ_I2C_ReadByte(&low, 1U);
-    if (io != BQ_I2C_OK) { s_last_i2c_error = io; BQ_I2C_Stop(); return BQ_STATUS_ERR_I2C; }
-
-    s_last_i2c_stage = BQ_I2C_STAGE_READ_HIGH;
-    io = BQ_I2C_ReadByte(&high, 0U);
-    if (io != BQ_I2C_OK) { s_last_i2c_error = io; BQ_I2C_Stop(); return BQ_STATUS_ERR_I2C; }
-
-    BQ_I2C_Stop();
-    *value = (uint16_t)(((uint16_t)high << 8) | low);
-    s_last_i2c_stage = BQ_I2C_STAGE_NONE;
+    if (BQ76952_ReadBytes(command, data, 2U) != BQ_STATUS_OK) {
+        return BQ_STATUS_ERR_I2C;
+    }
+    *value = (uint16_t)(((uint16_t)data[1] << 8) | data[0]);
     return BQ_STATUS_OK;
 }
 
@@ -145,7 +131,6 @@ uint32_t BQ769x2_ReadRegister(uint16_t reg_addr, uint8_t datalen) {
     uint8_t addr[2] = {(uint8_t)(reg_addr & 0xFFU),
                        (uint8_t)((reg_addr >> 8) & 0xFFU)};
     uint8_t buf[4] = {0U, 0U, 0U, 0U};
-    BQ_I2C_Status_t io;
     uint8_t i;
     uint32_t value = 0U;
 
@@ -159,34 +144,9 @@ uint32_t BQ769x2_ReadRegister(uint16_t reg_addr, uint8_t datalen) {
     }
 
     /* 第 2 段: repeated start 从命令 0x40 读 datalen 字节。 */
-    s_last_i2c_error = BQ_I2C_OK;
-    s_last_i2c_stage = BQ_I2C_STAGE_START;
-    io = BQ_I2C_Start();
-    if (io != BQ_I2C_OK) { s_last_i2c_error = io; return 0xFFFFFFFFU; }
-
-    s_last_i2c_stage = BQ_I2C_STAGE_DEVICE_WRITE;
-    io = BQ_I2C_WriteByte(BQ76952_I2C_WRITE_ADDR);
-    if (io != BQ_I2C_OK) { s_last_i2c_error = io; BQ_I2C_Stop(); return 0xFFFFFFFFU; }
-
-    s_last_i2c_stage = BQ_I2C_STAGE_COMMAND;
-    io = BQ_I2C_WriteByte(BQ76952_CMD_DM_READ);
-    if (io != BQ_I2C_OK) { s_last_i2c_error = io; BQ_I2C_Stop(); return 0xFFFFFFFFU; }
-
-    s_last_i2c_stage = BQ_I2C_STAGE_REPEATED_START;
-    io = BQ_I2C_Start();
-    if (io != BQ_I2C_OK) { s_last_i2c_error = io; BQ_I2C_Stop(); return 0xFFFFFFFFU; }
-
-    s_last_i2c_stage = BQ_I2C_STAGE_DEVICE_READ;
-    io = BQ_I2C_WriteByte(BQ76952_I2C_READ_ADDR);
-    if (io != BQ_I2C_OK) { s_last_i2c_error = io; BQ_I2C_Stop(); return 0xFFFFFFFFU; }
-
-    for (i = 0U; i < datalen; i++) {
-        io = BQ_I2C_ReadByte(&buf[i], (i < (datalen - 1U)) ? 1U : 0U);
-        if (io != BQ_I2C_OK) { s_last_i2c_error = io; BQ_I2C_Stop(); return 0xFFFFFFFFU; }
+    if (BQ76952_ReadBytes(BQ76952_CMD_DM_READ, buf, datalen) != BQ_STATUS_OK) {
+        return 0xFFFFFFFFU;
     }
-
-    BQ_I2C_Stop();
-    s_last_i2c_stage = BQ_I2C_STAGE_NONE;
 
     for (i = 0U; i < datalen; i++) {
         value |= ((uint32_t)buf[i]) << (8U * i);

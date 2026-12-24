@@ -12,20 +12,6 @@ typedef enum {
     BQ_STATUS_INIT_PENDING
 } BQ_Status_t;
 
-typedef enum {
-    BQ_I2C_STAGE_NONE = 0,
-    BQ_I2C_STAGE_START,
-    BQ_I2C_STAGE_DEVICE_WRITE,
-    BQ_I2C_STAGE_COMMAND,
-    BQ_I2C_STAGE_REPEATED_START,
-    BQ_I2C_STAGE_DEVICE_READ,
-    BQ_I2C_STAGE_READ_LOW,
-    BQ_I2C_STAGE_READ_HIGH,
-    BQ_I2C_STAGE_WRITE_LOW,
-    BQ_I2C_STAGE_WRITE_HIGH,
-    BQ_I2C_STAGE_WRITE_DATA
-} BQ_I2C_Stage_t;
-
 typedef struct {
     uint16_t battery_status;
     uint16_t alarm_raw_status;
