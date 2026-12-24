@@ -42,6 +42,37 @@ void BQ_I2C_Init(void) {
   Delay_us(100);
 }
 
+void BQ_I2C_RecoverBus(void) {
+  uint8_t i;
+
+  SCL_RELEASE();
+  SDA_RELEASE();
+  Delay_us(BQ_I2C_DELAY_US);
+
+  /* SDA 被拉低说明从机卡在发送中途, 最多打 9 个 SCL 脉冲让它发完并释放 SDA。 */
+  for (i = 0U; i < 9U; i++) {
+    if (SDA_READ() != GPIO_PIN_RESET) {
+      break;
+    }
+    SCL_LOW();
+    Delay_us(BQ_I2C_DELAY_US);
+    SCL_RELEASE();
+    (void)BQ_I2C_WaitSCLHigh();
+    Delay_us(BQ_I2C_DELAY_US);
+  }
+
+  /* 发一个 STOP, 让总线回到空闲态。 */
+  SCL_LOW();
+  Delay_us(BQ_I2C_DELAY_US);
+  SDA_LOW();
+  Delay_us(BQ_I2C_DELAY_US);
+  SCL_RELEASE();
+  (void)BQ_I2C_WaitSCLHigh();
+  Delay_us(BQ_I2C_DELAY_US);
+  SDA_RELEASE();
+  Delay_us(BQ_I2C_DELAY_US);
+}
+
 BQ_I2C_Status_t BQ_I2C_Start(void) {
   SDA_RELEASE();
   SCL_RELEASE();

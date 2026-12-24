@@ -57,3 +57,4 @@ dkms.conf
 build
 .vscode
 .settings
+.DS_Store

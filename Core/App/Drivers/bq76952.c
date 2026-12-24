@@ -138,8 +138,63 @@ BQ_Status_t BQ76952_ReadWord(uint8_t command, uint16_t *value)
     return BQ_STATUS_OK;
 }
 
-BQ_Status_t BQ76952_GetState(BQ_State_t *state)
-{
+#define BQ76952_CMD_DM_ADDR 0x3EU /* 写 RAM 寄存器地址到这里 */
+#define BQ76952_CMD_DM_READ 0x40U /* 从这里读 RAM 数据缓冲区 */
+
+uint32_t BQ769x2_ReadRegister(uint16_t reg_addr, uint8_t datalen) {
+    uint8_t addr[2] = {(uint8_t)(reg_addr & 0xFFU),
+                       (uint8_t)((reg_addr >> 8) & 0xFFU)};
+    uint8_t buf[4] = {0U, 0U, 0U, 0U};
+    BQ_I2C_Status_t io;
+    uint8_t i;
+    uint32_t value = 0U;
+
+    if (datalen == 0U || datalen > 4U) {
+        return 0xFFFFFFFFU;
+    }
+
+    /* 第 1 段: 把 RAM 地址写到命令 0x3E (独立事务)。 */
+    if (IIC1_write_n_bytes(BQ76952_CMD_DM_ADDR, addr, 2U) != 0U) {
+        return 0xFFFFFFFFU;
+    }
+
+    /* 第 2 段: repeated start 从命令 0x40 读 datalen 字节。 */
+    s_last_i2c_error = BQ_I2C_OK;
+    s_last_i2c_stage = BQ_I2C_STAGE_START;
+    io = BQ_I2C_Start();
+    if (io != BQ_I2C_OK) { s_last_i2c_error = io; return 0xFFFFFFFFU; }
+
+    s_last_i2c_stage = BQ_I2C_STAGE_DEVICE_WRITE;
+    io = BQ_I2C_WriteByte(BQ76952_I2C_WRITE_ADDR);
+    if (io != BQ_I2C_OK) { s_last_i2c_error = io; BQ_I2C_Stop(); return 0xFFFFFFFFU; }
+
+    s_last_i2c_stage = BQ_I2C_STAGE_COMMAND;
+    io = BQ_I2C_WriteByte(BQ76952_CMD_DM_READ);
+    if (io != BQ_I2C_OK) { s_last_i2c_error = io; BQ_I2C_Stop(); return 0xFFFFFFFFU; }
+
+    s_last_i2c_stage = BQ_I2C_STAGE_REPEATED_START;
+    io = BQ_I2C_Start();
+    if (io != BQ_I2C_OK) { s_last_i2c_error = io; BQ_I2C_Stop(); return 0xFFFFFFFFU; }
+
+    s_last_i2c_stage = BQ_I2C_STAGE_DEVICE_READ;
+    io = BQ_I2C_WriteByte(BQ76952_I2C_READ_ADDR);
+    if (io != BQ_I2C_OK) { s_last_i2c_error = io; BQ_I2C_Stop(); return 0xFFFFFFFFU; }
+
+    for (i = 0U; i < datalen; i++) {
+        io = BQ_I2C_ReadByte(&buf[i], (i < (datalen - 1U)) ? 1U : 0U);
+        if (io != BQ_I2C_OK) { s_last_i2c_error = io; BQ_I2C_Stop(); return 0xFFFFFFFFU; }
+    }
+
+    BQ_I2C_Stop();
+    s_last_i2c_stage = BQ_I2C_STAGE_NONE;
+
+    for (i = 0U; i < datalen; i++) {
+        value |= ((uint32_t)buf[i]) << (8U * i);
+    }
+    return value;
+}
+
+BQ_Status_t BQ76952_GetState(BQ_State_t *state) {
     BQ_Status_t status;
 
     if (state == NULL) {

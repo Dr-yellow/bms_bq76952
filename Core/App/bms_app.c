@@ -62,35 +62,29 @@ void bms_app_init(void) {
   }
 
   debug_printf("[4] Polling full BQ76952 state...\r\n");
-  {
-    BQ_State_t bq_state;
-    BQ_Status_t bq_status;
-    uint8_t retry, reported = 0U;
-    for (retry = 0U; retry < 10U; retry++) {
-      bq_status = BQ76952_GetState(&bq_state);
-      if (bq_status == BQ_STATUS_OK) {
-        debug_printf("BatteryStatus=0x%04X AlarmRaw=0x%04X Awake=%u "
-                     "INITCOMP=%u WAKE=%u\r\n",
-                     bq_state.battery_status, bq_state.alarm_raw_status,
-                     bq_state.is_awake, bq_state.init_complete,
-                     bq_state.wake_flag);
-        debug_printf(
-            "[SUCCESS] BQ76952 awake and initialization complete.\r\n");
-        reported = 1U;
-        break;
-      }
-      if (bq_status == BQ_STATUS_ERR_I2C) {
-        debug_printf("[I2C FAIL] stage=%s error=%s\r\n",
-                     BQ76952_I2CStageString(BQ76952_GetLastI2CStage()),
-                     BQ76952_I2CStatusString(BQ76952_GetLastI2CError()));
-      } else {
-        debug_printf("[STATE] BatteryStatus=0x%04X Awake=%u Result=%d\r\n",
-                     bq_state.battery_status, bq_state.is_awake,
-                     (int)bq_status);
-      }
-      Delay_ms(100U);
-    }
-    if (reported == 0U)
-      debug_printf("[TIMEOUT] BQ76952 state not confirmed.\r\n");
-  }
+  CommandSubcommands(BQ769x2_RESET);
+  Delay_ms(60U);
+  BQ769x2_Init();
+  Delay_ms(10U);
+  // 二次RESET：MfgStatusInit(FET_EN=1) 是Init中写入的，只有RESET时才会被采样。
+  // 第一次RESET在写入之前，FET_EN仍为0；再RESET一次即可让FET_EN自动置1退出FET测试模式
+  CommandSubcommands(BQ769x2_RESET);
+  Delay_ms(60U);
+  BQ769x2_Init();
+  Delay_ms(10U);
+  CommandSubcommands(FET_ENABLE); // Enable the CHG and DSG FETs
+
+  BQ769x2_OpenDSG(); // keep discharge FET on
+  BQ769x2_OpenCHG(); // keep charge FET on
+  Delay_ms(10);
+  CommandSubcommands(
+      SLEEP_DISABLE); // Sleep mode is enabled by default. For this example,
+                      // Sleep is disabled to demonstrate full-speed
+                      // measurements in Normal mode.
+
+  Delay_ms(300);
+  // BQ769x2_PrintStatus(); // 诊断：确认FET状态与MOS是否打开（此处应为 DSG=1
+  //                        // CHG=1）
+  // PB15_ONOFF(1);         // 亮灯
+  // Delay_ms(1000);
 }

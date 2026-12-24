@@ -53,6 +53,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
         Core/App/bms_app.h
         Core/App/Drivers/bq76952_wakeup.c
         Core/App/Drivers/delay.c
+        Core/App/Drivers/bq76952_Init.c
 
 
 )
