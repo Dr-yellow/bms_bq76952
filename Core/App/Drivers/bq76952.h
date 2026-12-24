@@ -20,7 +20,9 @@ typedef enum {
     BQ_I2C_STAGE_REPEATED_START,
     BQ_I2C_STAGE_DEVICE_READ,
     BQ_I2C_STAGE_READ_LOW,
-    BQ_I2C_STAGE_READ_HIGH
+    BQ_I2C_STAGE_READ_HIGH,
+    BQ_I2C_STAGE_WRITE_LOW,
+    BQ_I2C_STAGE_WRITE_HIGH
 } BQ_I2C_Stage_t;
 
 typedef struct {
@@ -33,6 +35,9 @@ typedef struct {
 
 /* BQ76952 7-bit address is 0x08; wire address bytes are 0x10/0x11. */
 BQ_Status_t BQ76952_ReadWord(uint8_t command, uint16_t *value);
+/* Write two bytes, low byte first, without CRC. Use a writable word address.
+ * OK means all bytes were acknowledged. No readback is performed. */
+BQ_Status_t BQ76952_WriteWord(uint8_t command, uint16_t value);
 BQ_Status_t BQ76952_GetState(BQ_State_t *state);
 BQ_I2C_Stage_t BQ76952_GetLastI2CStage(void);
 BQ_I2C_Status_t BQ76952_GetLastI2CError(void);

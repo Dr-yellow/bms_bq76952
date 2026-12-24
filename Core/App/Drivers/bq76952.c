@@ -26,19 +26,18 @@ const char *BQ76952_I2CStageString(BQ_I2C_Stage_t stage)
     case BQ_I2C_STAGE_DEVICE_READ: return "DEVICE_READ_0x11";
     case BQ_I2C_STAGE_READ_LOW: return "READ_LOW";
     case BQ_I2C_STAGE_READ_HIGH: return "READ_HIGH";
+    case BQ_I2C_STAGE_WRITE_LOW: return "WRITE_LOW";
+    case BQ_I2C_STAGE_WRITE_HIGH: return "WRITE_HIGH";
     default: return "NONE";
     }
 }
 
-static BQ_Status_t BQ76952_ReadWordInternal(uint8_t command, uint16_t *value)
+/* On success the caller owns the transaction and must send STOP. */
+static BQ_Status_t BQ76952_BeginCommand(uint8_t command)
 {
-    uint8_t low = 0U, high = 0U;
     BQ_I2C_Status_t io;
 
-    s_last_i2c_stage = BQ_I2C_STAGE_NONE;
     s_last_i2c_error = BQ_I2C_OK;
-    if (value == NULL) { s_last_i2c_error = BQ_I2C_ERR_PARAM; return BQ_STATUS_ERR_PARAM; }
-
     s_last_i2c_stage = BQ_I2C_STAGE_START;
     io = BQ_I2C_Start();
     if (io != BQ_I2C_OK) { s_last_i2c_error = io; return BQ_STATUS_ERR_I2C; }
@@ -50,6 +49,43 @@ static BQ_Status_t BQ76952_ReadWordInternal(uint8_t command, uint16_t *value)
     s_last_i2c_stage = BQ_I2C_STAGE_COMMAND;
     io = BQ_I2C_WriteByte(command);
     if (io != BQ_I2C_OK) { s_last_i2c_error = io; BQ_I2C_Stop(); return BQ_STATUS_ERR_I2C; }
+
+    return BQ_STATUS_OK;
+}
+
+BQ_Status_t BQ76952_WriteWord(uint8_t command, uint16_t value)
+{
+    BQ_Status_t status = BQ76952_BeginCommand(command);
+    if (status != BQ_STATUS_OK) { return status; }
+
+    s_last_i2c_stage = BQ_I2C_STAGE_WRITE_LOW;
+    s_last_i2c_error = BQ_I2C_WriteByte((uint8_t)value);
+    if (s_last_i2c_error == BQ_I2C_OK) {
+        s_last_i2c_stage = BQ_I2C_STAGE_WRITE_HIGH;
+        s_last_i2c_error = BQ_I2C_WriteByte((uint8_t)(value >> 8));
+    }
+
+    BQ_I2C_Stop();
+    if (s_last_i2c_error != BQ_I2C_OK) { return BQ_STATUS_ERR_I2C; }
+
+    s_last_i2c_stage = BQ_I2C_STAGE_NONE;
+    return BQ_STATUS_OK;
+}
+
+BQ_Status_t BQ76952_ReadWord(uint8_t command, uint16_t *value)
+{
+    uint8_t low = 0U, high = 0U;
+    BQ_I2C_Status_t io;
+    BQ_Status_t status;
+
+    if (value == NULL) {
+        s_last_i2c_stage = BQ_I2C_STAGE_NONE;
+        s_last_i2c_error = BQ_I2C_ERR_PARAM;
+        return BQ_STATUS_ERR_PARAM;
+    }
+
+    status = BQ76952_BeginCommand(command);
+    if (status != BQ_STATUS_OK) { return status; }
 
     s_last_i2c_stage = BQ_I2C_STAGE_REPEATED_START;
     io = BQ_I2C_Start();
@@ -73,11 +109,6 @@ static BQ_Status_t BQ76952_ReadWordInternal(uint8_t command, uint16_t *value)
     return BQ_STATUS_OK;
 }
 
-BQ_Status_t BQ76952_ReadWord(uint8_t command, uint16_t *value)
-{
-    return BQ76952_ReadWordInternal(command, value);
-}
-
 BQ_Status_t BQ76952_GetState(BQ_State_t *state)
 {
     BQ_Status_t status;
@@ -92,7 +123,7 @@ BQ_Status_t BQ76952_GetState(BQ_State_t *state)
     state->init_complete = 0U;
     state->wake_flag = 0U;
 
-    status = BQ76952_ReadWordInternal(BQ76952_CMD_BATTERY_STATUS,
+    status = BQ76952_ReadWord(BQ76952_CMD_BATTERY_STATUS,
                                       &state->battery_status);
     if (status != BQ_STATUS_OK) {
         return status;
@@ -106,7 +137,7 @@ BQ_Status_t BQ76952_GetState(BQ_State_t *state)
         return BQ_STATUS_SLEEP;
     }
 
-    status = BQ76952_ReadWordInternal(BQ76952_CMD_ALARM_RAW_STATUS,
+    status = BQ76952_ReadWord(BQ76952_CMD_ALARM_RAW_STATUS,
                                       &state->alarm_raw_status);
     if (status != BQ_STATUS_OK) {
         return status;
