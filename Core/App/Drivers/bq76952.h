@@ -22,7 +22,8 @@ typedef enum {
     BQ_I2C_STAGE_READ_LOW,
     BQ_I2C_STAGE_READ_HIGH,
     BQ_I2C_STAGE_WRITE_LOW,
-    BQ_I2C_STAGE_WRITE_HIGH
+    BQ_I2C_STAGE_WRITE_HIGH,
+    BQ_I2C_STAGE_WRITE_DATA
 } BQ_I2C_Stage_t;
 
 typedef struct {
@@ -35,6 +36,12 @@ typedef struct {
 
 /* BQ76952 7-bit address is 0x08; wire address bytes are 0x10/0x11. */
 BQ_Status_t BQ76952_ReadWord(uint8_t command, uint16_t *value);
+/* Send the low byte of WriteAddr followed by Len bytes in buffer order, no CRC.
+ * 0 success, 1 device address failure, 2 register address failure,
+ * 3 data failure, 4 invalid buffer/length, 5 START failure.
+ * Use BQ76952_GetLastI2CError() to distinguish NACK from timeout. */
+uint8_t IIC1_write_n_bytes(uint16_t WriteAddr, const uint8_t *pData, uint8_t Len);
+
 /* Write two bytes, low byte first, without CRC. Use a writable word address.
  * OK means all bytes were acknowledged. No readback is performed. */
 BQ_Status_t BQ76952_WriteWord(uint8_t command, uint16_t value);

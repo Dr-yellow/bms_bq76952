@@ -1,4 +1,5 @@
 #include "bq76952.h"
+#include "Com_debug.h"
 
 /* Direct command addresses from the BQ76952 technical reference manual. */
 #define BQ76952_I2C_WRITE_ADDR  0x10U
@@ -28,6 +29,7 @@ const char *BQ76952_I2CStageString(BQ_I2C_Stage_t stage)
     case BQ_I2C_STAGE_READ_HIGH: return "READ_HIGH";
     case BQ_I2C_STAGE_WRITE_LOW: return "WRITE_LOW";
     case BQ_I2C_STAGE_WRITE_HIGH: return "WRITE_HIGH";
+    case BQ_I2C_STAGE_WRITE_DATA: return "WRITE_DATA";
     default: return "NONE";
     }
 }
@@ -53,23 +55,50 @@ static BQ_Status_t BQ76952_BeginCommand(uint8_t command)
     return BQ_STATUS_OK;
 }
 
-BQ_Status_t BQ76952_WriteWord(uint8_t command, uint16_t value)
+uint8_t IIC1_write_n_bytes(uint16_t WriteAddr, const uint8_t *pData, uint8_t Len)
 {
-    BQ_Status_t status = BQ76952_BeginCommand(command);
-    if (status != BQ_STATUS_OK) { return status; }
+    if (pData == NULL || Len == 0U) {
+        s_last_i2c_stage = BQ_I2C_STAGE_NONE;
+        s_last_i2c_error = BQ_I2C_ERR_PARAM;
+        return 4U;
+    }
 
-    s_last_i2c_stage = BQ_I2C_STAGE_WRITE_LOW;
-    s_last_i2c_error = BQ_I2C_WriteByte((uint8_t)value);
-    if (s_last_i2c_error == BQ_I2C_OK) {
-        s_last_i2c_stage = BQ_I2C_STAGE_WRITE_HIGH;
-        s_last_i2c_error = BQ_I2C_WriteByte((uint8_t)(value >> 8));
+    /* BeginCommand checks both ACKs and stops on address errors. */
+    if (BQ76952_BeginCommand((uint8_t)(WriteAddr & 0xFFU)) != BQ_STATUS_OK) {
+        if (s_last_i2c_stage == BQ_I2C_STAGE_START) {
+            debug_printf("START failed! %s\r\n", BQ76952_I2CStatusString(s_last_i2c_error));
+            return 5U;
+        }
+        debug_printf("%s Address %s!\r\n",
+                     s_last_i2c_stage == BQ_I2C_STAGE_DEVICE_WRITE ? "Device" : "Register",
+                     BQ76952_I2CStatusString(s_last_i2c_error));
+        return s_last_i2c_stage == BQ_I2C_STAGE_DEVICE_WRITE ? 1U : 2U;
+    }
+
+    for (uint8_t t = 0U; t < Len; ++t) {
+        s_last_i2c_stage = BQ_I2C_STAGE_WRITE_DATA;
+        if (Len == 2U) {
+            s_last_i2c_stage = t == 0U ? BQ_I2C_STAGE_WRITE_LOW : BQ_I2C_STAGE_WRITE_HIGH;
+        }
+        s_last_i2c_error = BQ_I2C_WriteByte(pData[t]);
+        if (s_last_i2c_error != BQ_I2C_OK) {
+            BQ_I2C_Stop();
+            debug_printf("Data %s! index=%u\r\n",
+                         BQ76952_I2CStatusString(s_last_i2c_error), (unsigned)t);
+            return 3U;
+        }
     }
 
     BQ_I2C_Stop();
-    if (s_last_i2c_error != BQ_I2C_OK) { return BQ_STATUS_ERR_I2C; }
-
+    Delay_us(50U);
     s_last_i2c_stage = BQ_I2C_STAGE_NONE;
-    return BQ_STATUS_OK;
+    return 0U;
+}
+
+BQ_Status_t BQ76952_WriteWord(uint8_t command, uint16_t value)
+{
+    const uint8_t data[2] = { (uint8_t)value, (uint8_t)(value >> 8) };
+    return IIC1_write_n_bytes(command, data, 2U) == 0U ? BQ_STATUS_OK : BQ_STATUS_ERR_I2C;
 }
 
 BQ_Status_t BQ76952_ReadWord(uint8_t command, uint16_t *value)
