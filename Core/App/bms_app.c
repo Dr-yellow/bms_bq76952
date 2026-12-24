@@ -83,8 +83,8 @@ void bms_app_init(void) {
                       // measurements in Normal mode.
 
   Delay_ms(300);
-  // BQ769x2_PrintStatus(); // 诊断：确认FET状态与MOS是否打开（此处应为 DSG=1
+  BQ769x2_PrintStatus(); // 诊断：确认FET状态与MOS是否打开（此处应为 DSG=1
   //                        // CHG=1）
-  // PB15_ONOFF(1);         // 亮灯
-  // Delay_ms(1000);
+  PB15_ONOFF(1);         // 亮灯
+  Delay_ms(1000);
 }

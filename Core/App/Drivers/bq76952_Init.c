@@ -13,6 +13,50 @@
 // BQ芯片可配置欠压保护阈值,范围1.58~3.1V
 // static const uint16_t UVPThreshold = 2900;
 // */
+#define DEV_ADDR                                                               \
+  0x10 // BQ769x2 address is 0x10 including R/W bit or 0x8 as 7-bit address
+#define CRC_Mode 0 // 0 for disabled, 1 for enabled
+#define MAX_BUFFER_SIZE 10
+#define R 0  // Read; Used in DirectCommands and Subcommands functions
+#define W 1  // Write; Used in DirectCommands and Subcommands functions
+#define W2 2 // Write data with two bytes; Used in Subcommands function
+
+uint8_t RX_data[2] = {
+    0x00, 0x00}; // used in several functions to store data read from BQ769x2
+uint8_t RX_32Byte[32] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+// used in Subcommands read function
+// Global Variables for cell voltages, temperatures, Stack voltage, PACK Pin
+// voltage, LD Pin voltage, CC2 current
+uint16_t CellVoltage[16] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+uint16_t Stack_Voltage = 0x00;
+uint16_t Pack_Voltage = 0x00;
+uint16_t LD_Voltage = 0x00;
+uint16_t Pack_Current = 0x00;
+
+uint8_t value_SafetyStatusA; // Safety Status Register A
+uint8_t value_SafetyStatusB; // Safety Status Register B
+uint8_t value_SafetyStatusC; // Safety Status Register C
+uint8_t value_PFStatusA;     // Permanent Fail Status Register A
+uint8_t value_PFStatusB;     // Permanent Fail Status Register B
+uint8_t value_PFStatusC;     // Permanent Fail Status Register C
+uint8_t FET_Status;      // FET Status register contents  - Shows states of FETs
+uint16_t CB_ActiveCells; // Cell Balancing Active Cells
+
+uint8_t UV_Fault = 0;             // under-voltage fault state
+uint8_t OV_Fault = 0;             // over-voltage fault state
+uint8_t SCD_Fault = 0;            // short-circuit fault state
+uint8_t OCD_Fault = 0;            // over-current fault state
+uint8_t ProtectionsTriggered = 0; // Set to 1 if any protection triggers
+
+uint8_t LD_ON = 0; // Load Detect status bit
+uint8_t DSG = 0;   // discharge FET state
+uint8_t CHG = 0;   // charge FET state
+uint8_t PCHG = 0;  // pre-charge FET state
+uint8_t PDSG = 0;  // pre-discharge FET state
 
 unsigned char Checksum(unsigned char *ptr, unsigned char len)
 // Calculates the checksum when writing to a RAM register. The checksum is the
@@ -27,6 +71,47 @@ unsigned char Checksum(unsigned char *ptr, unsigned char len)
   checksum = 0xff & ~checksum;
 
   return (checksum);
+}
+
+// 通用 I2C 写事务: 失败(地址 NACK / START 失败 / 数据 NACK)时恢复总线 + 唤醒芯片,
+// 最多重试 3 次。返回 0=成功。label 仅用于日志定位。
+static uint8_t BQ769x2_WriteRaw(uint8_t cmd, const uint8_t *data, uint8_t len,
+                                const char *label) {
+  uint8_t ret = 0U;
+  uint8_t attempt;
+  for (attempt = 0U; attempt < 3U; attempt++) {
+    ret = IIC1_write_n_bytes(cmd, data, len);
+    if (ret == 0U) {
+      return 0U;
+    }
+    debug_printf("[I2C] %s fail=%d (try %u), recover & wake\r\n", label, ret,
+                 attempt + 1U);
+    BQ_I2C_RecoverBus();
+    (void)BQ76952_Wakeup();
+    Delay_ms(50U);
+  }
+  debug_printf("[I2C] %s GIVE UP ret=%d\r\n", label, ret);
+  return ret;
+}
+
+// 通用 I2C 读事务: 失败时恢复总线 + 唤醒芯片, 最多重试 3 次。返回 0=成功。
+// 芯片进 SLEEP 后不应答地址, 这里靠 WAKE 脉冲唤醒后重试, 避免读到全 0。
+static uint8_t BQ769x2_ReadRaw(uint8_t cmd, uint8_t *buf, uint16_t len) {
+  uint8_t attempt;
+  BQ_I2C_Stage_t stage;
+  for (attempt = 0U; attempt < 3U; attempt++) {
+    if (I2C1_ReadByte(buf, len, cmd, DEV_ADDR) == ENABLE) {
+      return 0U;
+    }
+    (void)BQ_I2C_GetReadError(&stage);
+    debug_printf("[I2C-RD] cmd=0x%02X fail stage=%s (try %u), recover & wake\r\n",
+                 cmd, BQ76952_I2CStageString(stage), attempt + 1U);
+    BQ_I2C_RecoverBus();
+    (void)BQ76952_Wakeup();
+    Delay_ms(50U);
+  }
+  debug_printf("[I2C-RD] cmd=0x%02X GIVE UP\r\n", cmd);
+  return 1U;
 }
 
 // 通过FET_CONTROL子命令(0x0097)单独控制充放电MOS管
@@ -48,12 +133,13 @@ static void BQ769x2_SetFETState(uint8_t off_mask) {
   TX_Reg[0] = 0x97; // FET_CONTROL 子命令
   TX_Reg[1] = 0x00;
   TX_Reg[2] = s_FET_off_mask; // 整字节写入（写0=释放强制关闭）
-  IIC1_write_n_bytes(0x3E, TX_Reg, 3);
-  Delay_us(10U);
-  TX_Buffer[0] = Checksum(TX_Reg, 3);
-  TX_Buffer[1] = 0x05; // 地址2字节+数据1字节+校验/长度2字节=5
-  IIC1_write_n_bytes(0x60, TX_Buffer, 2);
-  Delay_us(1000);
+  if (BQ769x2_WriteRaw(0x3E, TX_Reg, 3, "FET-1") == 0U) {
+    Delay_us(10U);
+    TX_Buffer[0] = Checksum(TX_Reg, 3);
+    TX_Buffer[1] = 0x05; // 地址2字节+数据1字节+校验/长度2字节=5
+    (void)BQ769x2_WriteRaw(0x60, TX_Buffer, 2, "FET-2");
+    Delay_us(1000);
+  }
 }
 
 void BQ769x2_OpenDSG(void) // 打开放电MOS管（清除DSG_OFF）
@@ -77,33 +163,87 @@ void BQ769x2_CloseCHG(void) // 关闭充电MOS管（置位CHG_OFF）
 }
 
 // 发送子命令 (子命令是 16 位,形参必须用 uint16_t,否则高字节被截断)。
-// 失败时恢复总线 + 唤醒芯片, 最多重试 3 次; 返回 0=成功。
 void CommandSubcommands(uint16_t command) {
   uint8_t TX_Reg[2] = {0x00, 0x00};
   uint8_t ret_1;
-  uint8_t attempt;
 
   // TX_Reg in little endian format
   TX_Reg[0] = command & 0xff;
   TX_Reg[1] = (command >> 8) & 0xff;
 
-  for (attempt = 0U; attempt < 3U; attempt++) {
-    ret_1 = IIC1_write_n_bytes(0x3E, TX_Reg, 2);
-    if (ret_1 == 0U) {
-      break;
-    }
-    debug_printf("[SUB] 0x%04X fail=%d (try %u), recover bus & wake\r\n",
-                 (unsigned)command, ret_1, attempt + 1U);
-    BQ_I2C_RecoverBus();
-    (void)BQ76952_Wakeup();
-    Delay_ms(50U);
-  }
+  ret_1 = BQ769x2_WriteRaw(0x3E, TX_Reg, 2, "SUB");
   debug_printf("ret_1=%d (cmd=0x%04X)\r\n", ret_1, (unsigned)command);
   Delay_ms(50U);
 
   if (ret_1 != 0U) {
     debug_printf("[INIT] 0x%04x FAILED - 后面的寄存器写入不会生效!\r\n",
                  command);
+  }
+}
+void DirectCommands(uint8_t command, uint16_t data, uint8_t type)
+// See the TRM or the BQ76952 header file for a full list of Direct Commands
+{ // type: R = read, W = write
+  uint8_t TX_data[2] = {0x00, 0x00};
+
+  // little endian format
+  TX_data[0] = data & 0xff;
+  TX_data[1] = (data >> 8) & 0xff;
+
+  if (type == R) { // Read
+    (void)BQ769x2_ReadRaw(command, RX_data, 2); // RX_data is a global variable
+    Delay_us(2000);
+  } else if (type == W) { // write
+    // Control_status, alarm_status, alarm_enable all 2 bytes long
+    (void)BQ769x2_WriteRaw(command, TX_data, 2, "DC-W");
+    Delay_us(2000);
+  }
+}
+void Subcommands(uint16_t command, uint16_t data, uint8_t type,
+                 uint16_t read_len)
+// See the TRM or the BQ76952 header file for a full list of Subcommands.
+// read_len: 读模式从 0x40 读取的字节数。单寄存器读传实际宽度(1/2);
+// 块读(DASTATUS 等)才传 32。bitbang 下读 32 字节易超时/丢数据, 勿滥用。
+{
+  // security keys and Manu_data writes dont work with this function (reading
+  // these commands works) max readback size is 32 bytes i.e. DASTATUS, CUV/COV
+  // snapshot
+  uint8_t TX_Reg[4] = {0x00, 0x00, 0x00, 0x00};
+  uint8_t TX_Buffer[2] = {0x00, 0x00};
+
+  // TX_Reg in little endian format
+  TX_Reg[0] = command & 0xff;
+  TX_Reg[1] = (command >> 8) & 0xff;
+
+  if (type == R) { // read
+    // 先把寄存器/子命令地址写到 0x3E, 再从 0x40 读回最多 32 字节。
+    // 芯片睡死时 WriteRaw/ReadRaw 会自动唤醒重试, 避免读到全 0。
+    if (read_len == 0U) { read_len = 2U; }
+    if (read_len > 32U) { read_len = 32U; }
+    if (BQ769x2_WriteRaw(0x3E, TX_Reg, 2, "SUB-R-addr") == 0U) {
+      Delay_us(2000);
+      (void)BQ769x2_ReadRaw(0x40, RX_32Byte, read_len);
+    }
+  } else if (type == W) {
+    // FET_Control, REG12_Control
+    TX_Reg[2] = data & 0xff;
+    if (BQ769x2_WriteRaw(0x3E, TX_Reg, 3, "SUB-W-1") == 0U) {
+      Delay_us(1000);
+      TX_Buffer[0] = Checksum(TX_Reg, 3);
+      TX_Buffer[1] = 0x05; // combined length of registers address and data
+      (void)BQ769x2_WriteRaw(0x60, TX_Buffer, 2, "SUB-W-2");
+      Delay_us(1000);
+    }
+  } else if (type == W2) { // write data with 2 bytes
+    // CB_Active_Cells, CB_SET_LVL
+    TX_Reg[2] = data & 0xff;
+    TX_Reg[3] = (data >> 8) & 0xff;
+    if (BQ769x2_WriteRaw(0x3E, TX_Reg, 4, "SUB-W2-1") == 0U) {
+      Delay_us(1000);
+      TX_Buffer[0] = Checksum(TX_Reg, 4);
+      TX_Buffer[1] = 0x06; // combined length of registers address and data
+      (void)BQ769x2_WriteRaw(0x60, TX_Buffer, 2, "SUB-W2-2");
+      Delay_us(1000);
+    }
   }
 }
 
@@ -194,6 +334,64 @@ static uint8_t BQ769x2_WaitReadyAfterReset(uint32_t timeout_ms) {
   }
   debug_printf("[INIT] TIMEOUT INITCOMP, last AlarmRaw=0x%04X\r\n", alarm);
   return 0U;
+}
+
+void BQ769x2_ReadFETStatus() {
+  // Read FET Status to see which FETs are enabled
+  DirectCommands(FETStatus, 0x00, R);
+  FET_Status = (RX_data[1] * 256 + RX_data[0]);
+  DSG = ((0x4 & RX_data[0]) >> 2);  // discharge FET state
+  CHG = (0x1 & RX_data[0]);         // charge FET state
+  PCHG = ((0x2 & RX_data[0]) >> 1); // pre-charge FET state
+  PDSG = ((0x8 & RX_data[0]) >> 3); // pre-discharge FET state
+  debug_printf("DSG: %x\r\n", DSG);
+  debug_printf("CHG: %x\r\n", CHG);
+  debug_printf("PCHG: %x\r\n", PCHG);
+  debug_printf("PDSG: %x\r\n", PDSG);
+}
+
+void BQ769x2_PrintStatus() {
+  uint16_t ms, ctrl;
+  // CONTROL_STATUS(0x00): bit6=FET_TEST_MODE, bit0=SHUTDOWN
+  DirectCommands(ControlStatus, 0x00, R);
+  ctrl = RX_data[1] * 256 + RX_data[0];
+  debug_printf("CTRL=%04X FET_TEST=%d SHUTDOWN=%d\r\n", ctrl, (ctrl >> 6) & 1,
+               ctrl & 1);
+  // BATTERY_STATUS(0x12): bit5=OVERCURRENT, bit4=UV, bit3=OV, bit2=SC, bit0=DSG
+  DirectCommands(BatteryStatus, 0x00, R);
+  debug_printf("BATT=%04X OC=%d UV=%d OV=%d SC=%d DSG=%d\r\n",
+               RX_data[1] * 256 + RX_data[0], (RX_data[0] >> 5) & 1,
+               (RX_data[0] >> 4) & 1, (RX_data[0] >> 3) & 1,
+               (RX_data[0] >> 2) & 1, RX_data[0] & 1);
+  // FET_STATUS(0x7F): bit0=CHG bit2=DSG
+  BQ769x2_ReadFETStatus();
+  // SAFETY_STATUS A/B/C - 已触发的保护
+  DirectCommands(SafetyStatusA, 0x00, R);
+  debug_printf("SFA=%04X\r\n", RX_data[1] * 256 + RX_data[0]);
+  DirectCommands(SafetyStatusB, 0x00, R);
+  debug_printf("SFB=%04X\r\n", RX_data[1] * 256 + RX_data[0]);
+  DirectCommands(SafetyStatusC, 0x00, R);
+  debug_printf("SFC=%04X\r\n", RX_data[1] * 256 + RX_data[0]);
+  // PERMANENT FAIL A/B/C
+  DirectCommands(PFStatusA, 0x00, R);
+  debug_printf("PFA=%04X\r\n", RX_data[1] * 256 + RX_data[0]);
+  DirectCommands(PFStatusB, 0x00, R);
+  debug_printf("PFB=%04X\r\n", RX_data[1] * 256 + RX_data[0]);
+  DirectCommands(PFStatusC, 0x00, R);
+  debug_printf("PFC=%04X\r\n", RX_data[1] * 256 + RX_data[0]);
+  // MANUFACTURING_STATUS(0x0057)
+  Subcommands(MANUFACTURINGSTATUS, 0x00, R, 2);
+  ms = RX_32Byte[1] * 256 + RX_32Byte[0];
+  debug_printf("MFGS=%04X BIT4=%d\r\n", ms, (ms >> 4) & 1);
+  // 回读已写入的配置，确认写寄存器是否真正生效
+  Subcommands(VCellMode, 0x00, R, 2);
+  debug_printf("VCellMode=%04X (expect 0007)\r\n",
+               RX_32Byte[1] * 256 + RX_32Byte[0]);
+  Subcommands(PowerConfig, 0x00, R, 2);
+  debug_printf("PowerConfig=%04X (expect 2D80)\r\n",
+               RX_32Byte[1] * 256 + RX_32Byte[0]);
+  Subcommands(MfgStatusInit, 0x00, R, 1);
+  debug_printf("MfgStatusInit=%02X (expect 01)\r\n", RX_32Byte[0]);
 }
 
 void BQ769x2_Init() {
