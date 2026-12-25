@@ -172,7 +172,10 @@ static void LogFETStatus(const char *label) {
   }
 }
 
-static bool BQ769x2_SetFETState(uint8_t off_mask) {
+static bool CheckStartupState(const char *label);
+static bool CheckProtectionStatus(void);
+
+static bool BQ769x2_SetFETState(uint8_t off_mask, bool startup) {
   const uint8_t max_attempts = 3U;
   off_mask &= 0x0FU;
   uint8_t payload[] = {(uint8_t)FET_CONTROL, (uint8_t)(FET_CONTROL >> 8), off_mask};
@@ -180,6 +183,9 @@ static bool BQ769x2_SetFETState(uint8_t off_mask) {
 
   // 总线恢复后 0x3E 的暂存数据不一定有效，必须从第一阶段重新开始。
   for (uint8_t attempt = 1U; attempt <= max_attempts; ++attempt) {
+    if (startup && (!CheckProtectionStatus() || !CheckStartupState("pre-write"))) {
+      return false;
+    }
     uint8_t phase = 1U;
     uint8_t ret = IIC1_write_n_bytes(0x3E, payload, sizeof(payload));
     if (ret == 0U) {
@@ -208,22 +214,22 @@ static bool BQ769x2_SetFETState(uint8_t off_mask) {
 
 void BQ769x2_OpenDSG(void) // 打开放电MOS管（清除DSG_OFF）
 {
-  BQ769x2_SetFETState(s_FET_off_mask & ~0x01);
+  BQ769x2_SetFETState(s_FET_off_mask & ~0x01, false);
 }
 
 void BQ769x2_CloseDSG(void) // 关闭放电MOS管（置位DSG_OFF）
 {
-  BQ769x2_SetFETState(s_FET_off_mask | 0x01);
+  BQ769x2_SetFETState(s_FET_off_mask | 0x01, false);
 }
 
 void BQ769x2_OpenCHG(void) // 打开充电MOS管（清除CHG_OFF）
 {
-  BQ769x2_SetFETState(s_FET_off_mask & ~0x04);
+  BQ769x2_SetFETState(s_FET_off_mask & ~0x04, false);
 }
 
 void BQ769x2_CloseCHG(void) // 关闭充电MOS管（置位CHG_OFF）
 {
-  BQ769x2_SetFETState(s_FET_off_mask | 0x04);
+  BQ769x2_SetFETState(s_FET_off_mask | 0x04, false);
 }
 
 // 发送子命令 (子命令是 16 位,形参必须用 uint16_t,否则高字节被截断)。
@@ -416,22 +422,82 @@ void BQ769x2_ReadFETStatus() {
 // 使用局部缓冲区，确认 0x3E 回显匹配后才使用 0x40 的数据。
 static bool ReadConfigWord(uint16_t address, uint16_t *value) {
   const uint8_t addr[] = {(uint8_t)address, (uint8_t)(address >> 8)};
-  uint16_t echo;
-  if (IIC1_write_n_bytes(0x3E, addr, 2U) != 0U) {
-    return false;
+  // 重试整个只读事务，不能沿用上次的 0x40 缓冲区。
+  for (unsigned attempt = 1; attempt <= 3; ++attempt) {
+    uint16_t echo, data;
+    const char *phase = "select";
+    if (IIC1_write_n_bytes(0x3E, addr, 2U) == 0U) {
+      Delay_ms(2U);
+      phase = "echo";
+      if (BQ76952_ReadWord(0x3E, &echo) == BQ_STATUS_OK) {
+        if (echo != address) {
+          debug_printf("[READ] %04X echo=%04X try=%u\r\n", address, echo, attempt);
+          Delay_ms(5U);
+          continue;
+        }
+        phase = "data";
+        if (BQ76952_ReadWord(0x40, &data) == BQ_STATUS_OK) {
+          if (address != MANUFACTURINGSTATUS || data != 0xFFFFU) {
+            *value = data;
+            return true;
+          }
+          debug_printf("[READ] invalid MFGS=FFFF try=%u\r\n", attempt);
+          Delay_ms(5U);
+          continue;
+        }
+      }
+    }
+    debug_printf("[READ] %04X %s try=%u stage=%s error=%s\r\n", address, phase,
+                 attempt, BQ76952_I2CStageString(BQ76952_GetLastI2CStage()),
+                 BQ76952_I2CStatusString(BQ76952_GetLastI2CError()));
+    if (attempt == 3U) break;
+    BQ_I2C_RecoverBus();
+    // 只在运行状态读取连续失败时唤醒，配置过程中不主动唤醒。
+    if (attempt == 2U && address == MANUFACTURINGSTATUS) {
+      debug_printf("[READ] MFGS recover + wake\r\n");
+      (void)BQ76952_Wakeup();
+    }
+    Delay_ms(10U);
   }
-  Delay_ms(2U);
-  return BQ76952_ReadWord(0x3E, &echo) == BQ_STATUS_OK && echo == address &&
-         BQ76952_ReadWord(0x40, value) == BQ_STATUS_OK;
+  return false;
 }
 
 static bool ReadManufacturingStatus(uint16_t *status) {
-  if (!ReadConfigWord(MANUFACTURINGSTATUS, status) || *status == 0xFFFFU) {
-    debug_printf("[FET] MFGS read failed\r\n");
+  if (!ReadConfigWord(MANUFACTURINGSTATUS, status)) {
+    debug_printf("[FET] MFGS read failed after 3 attempts\r\n");
     return false;
   }
   debug_printf("MFGS=%04X BIT4=%d\r\n", *status, (*status & MFG_FET_EN) != 0U);
   return true;
+}
+
+#define BAT_POR (1U << 3)
+#define BAT_FUSE (1U << 10)
+#define RAW_SHUTV (1U << 4)
+#define RAW_FUSE (1U << 3)
+
+// 仅用于退出 CONFIG_UPDATE 之后。恢复通信不代表原来的 RAM 配置仍有效。
+static bool CheckStartupState(const char *label) {
+  uint16_t battery, raw;
+  if (BQ76952_ReadWord(BatteryStatus, &battery) != BQ_STATUS_OK) {
+    debug_printf("[STATE] %s BatteryStatus read failed\r\n", label);
+    return false;
+  }
+  debug_printf("[STATE] %s BAT=%04X POR=%u CFG=%u SLEEP_EN=%u FUSE=%u\r\n",
+               label, battery, (battery >> 3) & 1U, battery & 1U,
+               (battery >> 2) & 1U, (battery >> 10) & 1U);
+  if (battery & BAT_POR) {
+    debug_printf("[STATE] POR set: RAM configuration unverified\r\n");
+  }
+  if (BQ76952_ReadWord(AlarmRawStatus, &raw) != BQ_STATUS_OK) {
+    debug_printf("[STATE] %s AlarmRawStatus read failed\r\n", label);
+    return false;
+  }
+  debug_printf("[STATE] %s RAW=%04X SHUTV=%u FUSE=%u SFALERT=%u\r\n",
+               label, raw, (raw >> 4) & 1U, (raw >> 3) & 1U, (raw >> 12) & 1U);
+  return !(battery & (BAT_POR | BAT_CFGUPDATE | BAT_FUSE)) &&
+         !(raw & (RAW_SHUTV | RAW_FUSE)) &&
+         HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_3) == GPIO_PIN_RESET;
 }
 
 static bool CheckProtectionStatus(void) {
@@ -450,7 +516,8 @@ static bool CheckProtectionStatus(void) {
 
 bool BQ769x2_EnableFETs(void) {
   uint16_t status;
-  if (!CheckProtectionStatus() || !ReadManufacturingStatus(&status)) {
+  if (!ReadManufacturingStatus(&status) || !CheckProtectionStatus() ||
+      !CheckStartupState("pre-enable")) {
     return false;
   }
   if ((status & MFG_FET_EN) == 0U) {
@@ -462,37 +529,43 @@ bool BQ769x2_EnableFETs(void) {
   }
   // 同时解除 CHG_OFF 和 DSG_OFF，实际导通仍由器件保护逻辑决定。
   LogFETStatus("before");
-  if (!CheckProtectionStatus()) {
-    return false;
-  }
-  bool written = BQ769x2_SetFETState(s_FET_off_mask & ~0x05U);
+  bool written = BQ769x2_SetFETState(s_FET_off_mask & ~0x05U, true);
   LogFETStatus("after");
   return written;
 }
 
-void BQ769x2_PrintStatus(void) {
+bool BQ769x2_PrintStatus(void) {
   uint16_t value;
-  (void)ReadManufacturingStatus(&value);
+  bool ready = ReadManufacturingStatus(&value) && (value & MFG_FET_EN);
   if (ReadConfigWord(MfgStatusInit, &value)) {
     debug_printf("MfgStatusInit=%04X\r\n", value);
+    if (value == 0xFFFFU || !(value & MFG_FET_EN)) ready = false;
+  } else {
+    debug_printf("[STATUS] MfgStatusInit read failed\r\n");
+    ready = false;
   }
-  const uint8_t regs[] = {ControlStatus, BatteryStatus, FETStatus, SafetyStatusA,
+  const uint8_t regs[] = {ControlStatus, FETStatus, SafetyAlertA, SafetyAlertB,
+                          SafetyAlertC, SafetyStatusA,
                           SafetyStatusB, SafetyStatusC, PFStatusA, PFStatusB,
                           PFStatusC, PFStatusD};
   for (size_t i = 0; i < sizeof(regs); ++i) {
     uint8_t data[2];
-    uint8_t len = (regs[i] == ControlStatus || regs[i] == BatteryStatus) ? 2U : 1U;
+    uint8_t len = regs[i] == ControlStatus ? 2U : 1U;
     if (BQ769x2_ReadRaw(regs[i], data, len) != 0U) {
-      continue;
+      ready = false;
+      break;
     }
     if (regs[i] == FETStatus) {
+      if ((data[0] & 0x05U) != 0x05U) ready = false;
       debug_printf("FETStatus=%02X DSG=%u CHG=%u\r\n", data[0],
                    (data[0] >> 2) & 1U, data[0] & 1U);
     } else {
       value = len == 2U ? (uint16_t)(data[0] | (data[1] << 8)) : data[0];
+      if (regs[i] != ControlStatus && value != 0U) ready = false;
       debug_printf("[STATUS] reg=%02X value=%04X\r\n", regs[i], value);
     }
   }
+  return CheckStartupState("post-read") && ready;
 }
 
 static const struct {
@@ -644,7 +717,8 @@ bool BQ769x2_Init(void) {
     debug_printf("[INIT] EXIT_CFGUPDATE not confirmed\r\n");
     return false;
   }
-  return configured;
+  debug_printf("[STATE] exit BAT=%04X POR=%u\r\n", battery, (battery >> 3) & 1U);
+  return configured && !(battery & BAT_POR);
 }
 
 uint16_t BQ769x2_ReadAlarmStatus() {

@@ -79,7 +79,10 @@ void bms_app_init(void) {
     return;
   }
   Delay_ms(300U);
-  BQ769x2_PrintStatus();
+  if (!BQ769x2_PrintStatus()) {
+    debug_printf("[ERROR] FET readiness not confirmed, see [STATE]\r\n");
+    return;
+  }
   PB15_ONOFF(1); // 初始化完成，实际 MOS 状态见 FETStatus
   Delay_ms(1000U);
 }

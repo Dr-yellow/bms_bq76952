@@ -472,7 +472,7 @@ void BQ769x2_OpenDSG(void);
 void BQ769x2_CloseDSG(void);
 void BQ769x2_OpenCHG(void);
 void BQ769x2_CloseCHG(void);
-void BQ769x2_PrintStatus(void);
+bool BQ769x2_PrintStatus(void);
 void BQ76952_GETDATA(void);
 
 
