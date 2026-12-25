@@ -105,8 +105,16 @@ int main(void) {
                (unsigned)((reset_csr & RCC_CSR_IWDGRSTF) != 0U),
                (unsigned)((reset_csr & RCC_CSR_WWDGRSTF) != 0U),
                (unsigned)((reset_csr & RCC_CSR_LPWRRSTF) != 0U));
-  BQ_DiagStatus init = BQ_Diag_Init();
-  debug_printf("BQ76952 read-only diagnostic; wake with K2 if asleep.\r\n");
+  const BQ_DiagStatus init = BQ_Diag_Init();
+  const uint32_t poll_period_ms = 50U;
+  uint32_t good_samples = 0U;
+  uint32_t first_ok_ms = 0U;
+  uint32_t last_ok_ms = 0U;
+  uint16_t last_status = 0U;
+  debug_printf("BQ76952 read-only diagnostic; 50 ms polling; wake with K2.\r\n");
+  if (init != BQ_DIAG_OK) {
+    debug_printf("BQ INIT FAIL: %s\r\n", BQ_Diag_Error(init));
+  }
 
   /* USER CODE END 2 */
 
@@ -116,17 +124,38 @@ int main(void) {
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-    uint16_t battery_status = 0;
-    BQ_DiagStatus rc = init;
-    if (rc == BQ_DIAG_OK) {
-      rc = BQ_Diag_ReadBatteryStatus(&battery_status);
+    const uint32_t poll_start_ms = HAL_GetTick();
+    uint16_t battery_status = 0U;
+    if (init == BQ_DIAG_OK) {
+      const BQ_DiagStatus rc = BQ_Diag_ReadBatteryStatus(&battery_status);
+      const uint32_t sample_ms = HAL_GetTick();
+      if (rc == BQ_DIAG_OK) {
+        if (good_samples == 0U) {
+          first_ok_ms = sample_ms;
+          debug_printf("BQ UP t=%lu ms BatteryStatus=0x%04X\r\n",
+                       (unsigned long)sample_ms, (unsigned)battery_status);
+        }
+        last_ok_ms = sample_ms;
+        last_status = battery_status;
+        ++good_samples;
+        if (good_samples == 20U) {
+          debug_printf("BQ STABLE t=%lu ms ok=%lu span=%lu ms BatteryStatus=0x%04X\r\n",
+                       (unsigned long)sample_ms, (unsigned long)good_samples,
+                       (unsigned long)(last_ok_ms - first_ok_ms), (unsigned)last_status);
+        }
+      } else if (good_samples != 0U) {
+        debug_printf("BQ DOWN t=%lu ms ok=%lu span=%lu ms last_ok=%lu ms last_status=0x%04X err=%s\r\n",
+                     (unsigned long)sample_ms, (unsigned long)good_samples,
+                     (unsigned long)(last_ok_ms - first_ok_ms), (unsigned long)last_ok_ms,
+                     (unsigned)last_status, BQ_Diag_Error(rc));
+        good_samples = 0U;
+      }
     }
-    if (rc == BQ_DIAG_OK) {
-      debug_printf("BatteryStatus=0x%04X\r\n", (unsigned)battery_status);
-    } else {
-      debug_printf("BQ FAIL: %s\r\n", BQ_Diag_Error(rc));
+
+    const uint32_t elapsed_ms = HAL_GetTick() - poll_start_ms;
+    if (elapsed_ms < poll_period_ms) {
+      HAL_Delay(poll_period_ms - elapsed_ms);
     }
-    HAL_Delay(1000U);
   }
   /* USER CODE END 3 */
 }
