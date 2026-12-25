@@ -17,6 +17,8 @@ typedef enum {
 
 BQ_DiagStatus BQ_Diag_Init(void);
 BQ_DiagStatus BQ_Diag_ReadBatteryStatus(uint16_t *out);
+/* cell is the physical AFE channel (1..16), not pack sequence. */
+BQ_DiagStatus BQ_Diag_ReadCellVoltage(uint8_t cell, uint16_t *out);
 BQ_DiagStatus BQ_Diag_ReadStackVoltage(uint16_t *out);
 BQ_DiagStatus BQ_Diag_ReadAlarmRawStatus(uint16_t *out);
 const char *BQ_Diag_Error(BQ_DiagStatus result);

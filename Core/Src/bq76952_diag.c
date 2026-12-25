@@ -1,7 +1,7 @@
 /* STM32F103C8T6 + BQ76952. Bare-metal, software I2C, no CRC.
  * PB8 = SCL, PB9 = SDA. Default: wake using board's K2 button.
  * Optional PB5 only through a verified voltage-compatible wake interface.
- * Exposes only three direct read commands. No data writes, reset or FET commands.
+ * Direct measurement and status reads only. No data writes, reset or FET commands.
  */
 #include "bq76952_diag.h"
 #include "stm32f1xx_hal.h"
@@ -168,6 +168,12 @@ static BQ_DiagStatus read_word(uint8_t reg, uint16_t *out)
 BQ_DiagStatus BQ_Diag_ReadBatteryStatus(uint16_t *out)
 {
     return read_word(0x12u, out);
+}
+
+BQ_DiagStatus BQ_Diag_ReadCellVoltage(uint8_t cell, uint16_t *out)
+{
+    if (cell < 1u || cell > 16u) return BQ_DIAG_ERR_PARAM;
+    return read_word((uint8_t)(0x14u + 2u * (cell - 1u)), out);
 }
 
 BQ_DiagStatus BQ_Diag_ReadStackVoltage(uint16_t *out)

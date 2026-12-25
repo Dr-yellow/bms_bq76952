@@ -67,6 +67,34 @@ typedef struct {
   BQ_DiagStatus alarm_rc;
 } BQ_DiagInputs;
 
+typedef struct {
+  uint32_t tick;
+  uint16_t raw[4];
+  unsigned valid_mask;
+} BQ_CellSnapshot;
+
+static void BQ_SampleCells(BQ_CellSnapshot *snapshot)
+{
+  static const uint8_t channels[4] = {1U, 2U, 3U, 16U};
+  snapshot->tick = HAL_GetTick();
+  snapshot->valid_mask = 0U;
+  for (unsigned i = 0U; i < 4U; ++i) {
+    snapshot->raw[i] = 0U;
+    if (BQ_Diag_ReadCellVoltage(channels[i], &snapshot->raw[i]) == BQ_DIAG_OK) {
+      snapshot->valid_mask |= 1U << i;
+    }
+  }
+}
+
+static void BQ_LogCells(const BQ_CellSnapshot *snapshot)
+{
+  /* valid mask bits 0/1/2/3 indicate successful reads of C1/C2/C3/C16. */
+  debug_printf("BQ CELL t=%lu ms C1=%d C2=%d C3=%d C16=%d mV valid=0x%X\r\n",
+               (unsigned long)snapshot->tick, (int)(int16_t)snapshot->raw[0],
+               (int)(int16_t)snapshot->raw[1], (int)(int16_t)snapshot->raw[2],
+               (int)(int16_t)snapshot->raw[3], snapshot->valid_mask);
+}
+
 static unsigned BQ_ReadShutPin(void)
 {
   /* PA8 is not configured as an output on this diagnostic build. */
@@ -136,10 +164,11 @@ int main(void) {
   uint32_t last_ok_ms = 0U;
   uint16_t last_status = 0U;
   BQ_DiagInputs last_inputs = {0};
+  BQ_CellSnapshot last_cells = {0};
   uint32_t pa8_high_count = 0U;
   uint32_t alarm_ok_count = 0U;
   unsigned shutv_seen = 0U;
-  debug_printf("BQ76952 read-only diagnostic; 50 ms polling; PA8 + stack + raw alarm; wake with K2.\r\n");
+  debug_printf("BQ76952 read-only diagnostic; 50 ms polling; PA8 + stack + raw alarm + C1/C2/C3/C16; wake with K2.\r\n");
   if (init != BQ_DIAG_OK) {
     debug_printf("BQ INIT FAIL: %s\r\n", BQ_Diag_Error(init));
   }
@@ -164,6 +193,9 @@ int main(void) {
         inputs.stack_rc = BQ_Diag_ReadStackVoltage(&inputs.stack_raw);
         inputs.alarm_rc = BQ_Diag_ReadAlarmRawStatus(&inputs.alarm_raw);
         last_inputs = inputs;
+        if (good_samples == 0U || (good_samples + 1U) % 5U == 0U) {
+          BQ_SampleCells(&last_cells);
+        }
         if (good_samples == 0U) {
           first_ok_ms = sample_ms;
           pa8_high_count = 0U;
@@ -172,6 +204,7 @@ int main(void) {
           debug_printf("BQ UP t=%lu ms BatteryStatus=0x%04X\r\n",
                        (unsigned long)sample_ms, (unsigned)battery_status);
           BQ_LogInputs(sample_ms, &inputs);
+          BQ_LogCells(&last_cells);
         }
         pa8_high_count += pa8;
         if (inputs.alarm_rc == BQ_DIAG_OK) {
@@ -186,6 +219,7 @@ int main(void) {
                        (unsigned long)sample_ms, (unsigned long)good_samples,
                        (unsigned long)(last_ok_ms - first_ok_ms), (unsigned)last_status);
           BQ_LogInputs(sample_ms, &inputs);
+          BQ_LogCells(&last_cells);
         }
       } else if (good_samples != 0U) {
         debug_printf("BQ DOWN t=%lu ms ok=%lu span=%lu ms last_ok=%lu ms last_status=0x%04X err=%s\r\n",
@@ -193,6 +227,7 @@ int main(void) {
                      (unsigned long)(last_ok_ms - first_ok_ms), (unsigned long)last_ok_ms,
                      (unsigned)last_status, BQ_Diag_Error(rc));
         BQ_LogInputs(last_ok_ms, &last_inputs);
+        BQ_LogCells(&last_cells);
         debug_printf("BQ WINDOW PA8_at_loss=%u PA8_high_samples=%lu alarm_ok=%lu SHUTV_seen=%u\r\n",
                      pa8, (unsigned long)pa8_high_count, (unsigned long)alarm_ok_count, shutv_seen);
         good_samples = 0U;
