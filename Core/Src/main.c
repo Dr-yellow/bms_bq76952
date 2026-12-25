@@ -95,6 +95,54 @@ static void BQ_LogCells(const BQ_CellSnapshot *snapshot)
                (int)(int16_t)snapshot->raw[3], snapshot->valid_mask);
 }
 
+typedef struct {
+  uint32_t started_ms;
+  uint16_t raw[16];
+  uint16_t valid_mask;
+  uint8_t count;
+} BQ_CellMap;
+
+static void BQ_MapStep(BQ_CellMap *map)
+{
+  if (map->count == 0U) map->started_ms = HAL_GetTick();
+
+  /* Two physical channels per successful status poll. */
+  for (unsigned i = 0U; i < 2U && map->count < 16U; ++i) {
+    const unsigned index = map->count;
+    map->raw[index] = 0U;
+    if (BQ_Diag_ReadCellVoltage((uint8_t)(index + 1U), &map->raw[index]) == BQ_DIAG_OK) {
+      map->valid_mask |= (uint16_t)(1U << index);
+    }
+    ++map->count;
+  }
+}
+
+static void BQ_LogMap(const BQ_CellMap *map, uint32_t end_ms, const BQ_DiagInputs *inputs)
+{
+  int32_t sum_mv = 0;
+  for (unsigned i = 0U; i < map->count; ++i) {
+    if ((map->valid_mask & (uint16_t)(1U << i)) != 0U) {
+      sum_mv += (int16_t)map->raw[i];
+    }
+  }
+  debug_printf("BQ MAP start=%lu end=%lu n=%u valid=0x%04X sum_valid_mV=%ld stack_userV=%d stack_rc=%s\r\n",
+               (unsigned long)map->started_ms, (unsigned long)end_ms, (unsigned)map->count,
+               (unsigned)map->valid_mask, (long)sum_mv, (int)(int16_t)inputs->stack_raw,
+               BQ_Diag_Error(inputs->stack_rc));
+  for (unsigned i = 0U; i < map->count; i += 4U) {
+    if (i + 3U < map->count) {
+      debug_printf("BQ MAP C%02u-C%02u mV: %d %d %d %d\r\n",
+                   i + 1U, i + 4U,
+                   (int)(int16_t)map->raw[i], (int)(int16_t)map->raw[i + 1U],
+                   (int)(int16_t)map->raw[i + 2U], (int)(int16_t)map->raw[i + 3U]);
+    } else {
+      debug_printf("BQ MAP C%02u-C%02u mV: %d %d\r\n",
+                   i + 1U, i + 2U,
+                   (int)(int16_t)map->raw[i], (int)(int16_t)map->raw[i + 1U]);
+    }
+  }
+}
+
 static unsigned BQ_ReadShutPin(void)
 {
   /* PA8 is not configured as an output on this diagnostic build. */
@@ -165,10 +213,11 @@ int main(void) {
   uint16_t last_status = 0U;
   BQ_DiagInputs last_inputs = {0};
   BQ_CellSnapshot last_cells = {0};
+  BQ_CellMap cell_map = {0};
   uint32_t pa8_high_count = 0U;
   uint32_t alarm_ok_count = 0U;
   unsigned shutv_seen = 0U;
-  debug_printf("BQ76952 read-only diagnostic; 50 ms polling; PA8 + stack + raw alarm + C1/C2/C3/C16; wake with K2.\r\n");
+  debug_printf("BQ76952 read-only diagnostic; 50 ms polling; PA8 + stack + raw alarm + 16-cell map; wake with K2.\r\n");
   if (init != BQ_DIAG_OK) {
     debug_printf("BQ INIT FAIL: %s\r\n", BQ_Diag_Error(init));
   }
@@ -214,6 +263,10 @@ int main(void) {
         last_ok_ms = sample_ms;
         last_status = battery_status;
         ++good_samples;
+        if (good_samples >= 5U && cell_map.count < 16U) {
+          BQ_MapStep(&cell_map);
+          if (cell_map.count == 16U) BQ_LogMap(&cell_map, HAL_GetTick(), &inputs);
+        }
         if (good_samples == 20U) {
           debug_printf("BQ STABLE t=%lu ms ok=%lu span=%lu ms BatteryStatus=0x%04X\r\n",
                        (unsigned long)sample_ms, (unsigned long)good_samples,
@@ -228,6 +281,10 @@ int main(void) {
                      (unsigned)last_status, BQ_Diag_Error(rc));
         BQ_LogInputs(last_ok_ms, &last_inputs);
         BQ_LogCells(&last_cells);
+        if (cell_map.count > 0U && cell_map.count < 16U) {
+          BQ_LogMap(&cell_map, last_ok_ms, &last_inputs);
+        }
+        cell_map = (BQ_CellMap){0};
         debug_printf("BQ WINDOW PA8_at_loss=%u PA8_high_samples=%lu alarm_ok=%lu SHUTV_seen=%u\r\n",
                      pa8, (unsigned long)pa8_high_count, (unsigned long)alarm_ok_count, shutv_seen);
         good_samples = 0U;
