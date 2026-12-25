@@ -1,7 +1,7 @@
 /* STM32F103C8T6 + BQ76952. Bare-metal, software I2C, no CRC.
  * PB8 = SCL, PB9 = SDA. Default: wake using board's K2 button.
  * Optional PB5 only through a verified voltage-compatible wake interface.
- * Only Battery Status is exposed. No data writes, reset or FET commands.
+ * Exposes only three direct read commands. No data writes, reset or FET commands.
  */
 #include "bq76952_diag.h"
 #include "stm32f1xx_hal.h"
@@ -140,7 +140,7 @@ BQ_DiagStatus BQ_Diag_Init(void)
     return BQ_DIAG_OK;
 }
 
-BQ_DiagStatus BQ_Diag_ReadBatteryStatus(uint16_t *out)
+static BQ_DiagStatus read_word(uint8_t reg, uint16_t *out)
 {
     uint8_t lo, hi;
     if (out == 0) return BQ_DIAG_ERR_PARAM;
@@ -152,7 +152,7 @@ BQ_DiagStatus BQ_Diag_ReadBatteryStatus(uint16_t *out)
         return s;
     }
     s = send_byte(0x10u, BQ_DIAG_ERR_ADDR_WRITE_NACK);
-    if (s == BQ_DIAG_OK) s = send_byte(0x12u, BQ_DIAG_ERR_REG_NACK);
+    if (s == BQ_DIAG_OK) s = send_byte(reg, BQ_DIAG_ERR_REG_NACK);
     if (s == BQ_DIAG_OK) s = start();
     if (s == BQ_DIAG_OK) s = send_byte(0x11u, BQ_DIAG_ERR_ADDR_READ_NACK);
     if (s == BQ_DIAG_OK) s = recv_byte(&lo, 1);
@@ -165,6 +165,21 @@ BQ_DiagStatus BQ_Diag_ReadBatteryStatus(uint16_t *out)
     return BQ_DIAG_OK;
 }
 
+BQ_DiagStatus BQ_Diag_ReadBatteryStatus(uint16_t *out)
+{
+    return read_word(0x12u, out);
+}
+
+BQ_DiagStatus BQ_Diag_ReadStackVoltage(uint16_t *out)
+{
+    return read_word(0x34u, out);
+}
+
+BQ_DiagStatus BQ_Diag_ReadAlarmRawStatus(uint16_t *out)
+{
+    return read_word(0x64u, out);
+}
+
 const char *BQ_Diag_Error(BQ_DiagStatus result)
 {
     switch (result) {
@@ -175,7 +190,7 @@ const char *BQ_Diag_Error(BQ_DiagStatus result)
     case BQ_DIAG_ERR_SCL_LOW: return "PB8_SCL_STUCK_LOW";
     case BQ_DIAG_ERR_SDA_LOW: return "PB9_SDA_STUCK_LOW";
     case BQ_DIAG_ERR_ADDR_WRITE_NACK: return "WRITE_ADDR_0x10_NACK";
-    case BQ_DIAG_ERR_REG_NACK: return "REGISTER_0x12_NACK";
+    case BQ_DIAG_ERR_REG_NACK: return "REGISTER_POINTER_NACK";
     case BQ_DIAG_ERR_ADDR_READ_NACK: return "READ_ADDR_0x11_NACK";
     default: return "UNKNOWN";
     }

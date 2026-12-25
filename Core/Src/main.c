@@ -59,6 +59,30 @@ void SystemClock_Config(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+typedef struct {
+  unsigned pa8;
+  uint16_t stack_raw;
+  uint16_t alarm_raw;
+  BQ_DiagStatus stack_rc;
+  BQ_DiagStatus alarm_rc;
+} BQ_DiagInputs;
+
+static unsigned BQ_ReadShutPin(void)
+{
+  /* PA8 is not configured as an output on this diagnostic build. */
+  return (unsigned)(HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_8) == GPIO_PIN_SET);
+}
+
+static void BQ_LogInputs(uint32_t tick, const BQ_DiagInputs *inputs)
+{
+  /* Stack Voltage is a signed raw value in the device's configured userV unit. */
+  debug_printf("BQ INPUT t=%lu ms PA8=%u stack_userV=%d stack_rc=%s raw_alarm=0x%04X alarm_rc=%s SHUTV=%u\r\n",
+               (unsigned long)tick, inputs->pa8, (int)(int16_t)inputs->stack_raw,
+               BQ_Diag_Error(inputs->stack_rc), (unsigned)inputs->alarm_raw,
+               BQ_Diag_Error(inputs->alarm_rc),
+               (unsigned)(inputs->alarm_rc == BQ_DIAG_OK && (inputs->alarm_raw & 0x0010U) != 0U));
+}
+
 
 /* USER CODE END 0 */
 
@@ -111,7 +135,11 @@ int main(void) {
   uint32_t first_ok_ms = 0U;
   uint32_t last_ok_ms = 0U;
   uint16_t last_status = 0U;
-  debug_printf("BQ76952 read-only diagnostic; 50 ms polling; wake with K2.\r\n");
+  BQ_DiagInputs last_inputs = {0};
+  uint32_t pa8_high_count = 0U;
+  uint32_t alarm_ok_count = 0U;
+  unsigned shutv_seen = 0U;
+  debug_printf("BQ76952 read-only diagnostic; 50 ms polling; PA8 + stack + raw alarm; wake with K2.\r\n");
   if (init != BQ_DIAG_OK) {
     debug_printf("BQ INIT FAIL: %s\r\n", BQ_Diag_Error(init));
   }
@@ -129,11 +157,26 @@ int main(void) {
     if (init == BQ_DIAG_OK) {
       const BQ_DiagStatus rc = BQ_Diag_ReadBatteryStatus(&battery_status);
       const uint32_t sample_ms = HAL_GetTick();
+      const unsigned pa8 = BQ_ReadShutPin();
       if (rc == BQ_DIAG_OK) {
+        BQ_DiagInputs inputs = {0};
+        inputs.pa8 = pa8;
+        inputs.stack_rc = BQ_Diag_ReadStackVoltage(&inputs.stack_raw);
+        inputs.alarm_rc = BQ_Diag_ReadAlarmRawStatus(&inputs.alarm_raw);
+        last_inputs = inputs;
         if (good_samples == 0U) {
           first_ok_ms = sample_ms;
+          pa8_high_count = 0U;
+          alarm_ok_count = 0U;
+          shutv_seen = 0U;
           debug_printf("BQ UP t=%lu ms BatteryStatus=0x%04X\r\n",
                        (unsigned long)sample_ms, (unsigned)battery_status);
+          BQ_LogInputs(sample_ms, &inputs);
+        }
+        pa8_high_count += pa8;
+        if (inputs.alarm_rc == BQ_DIAG_OK) {
+          ++alarm_ok_count;
+          if ((inputs.alarm_raw & 0x0010U) != 0U) shutv_seen = 1U;
         }
         last_ok_ms = sample_ms;
         last_status = battery_status;
@@ -142,12 +185,16 @@ int main(void) {
           debug_printf("BQ STABLE t=%lu ms ok=%lu span=%lu ms BatteryStatus=0x%04X\r\n",
                        (unsigned long)sample_ms, (unsigned long)good_samples,
                        (unsigned long)(last_ok_ms - first_ok_ms), (unsigned)last_status);
+          BQ_LogInputs(sample_ms, &inputs);
         }
       } else if (good_samples != 0U) {
         debug_printf("BQ DOWN t=%lu ms ok=%lu span=%lu ms last_ok=%lu ms last_status=0x%04X err=%s\r\n",
                      (unsigned long)sample_ms, (unsigned long)good_samples,
                      (unsigned long)(last_ok_ms - first_ok_ms), (unsigned long)last_ok_ms,
                      (unsigned)last_status, BQ_Diag_Error(rc));
+        BQ_LogInputs(last_ok_ms, &last_inputs);
+        debug_printf("BQ WINDOW PA8_at_loss=%u PA8_high_samples=%lu alarm_ok=%lu SHUTV_seen=%u\r\n",
+                     pa8, (unsigned long)pa8_high_count, (unsigned long)alarm_ok_count, shutv_seen);
         good_samples = 0U;
       }
     }
