@@ -462,6 +462,85 @@ static bool ReadConfigWord(uint16_t address, uint16_t *value) {
   return false;
 }
 
+// 只读启动诊断。保留有符号电压，失败的通道不能当作 0 mV。
+static void PrintVoltageConfig(void) {
+  uint16_t value;
+  if (ReadConfigWord(VCellMode, &value)) {
+    debug_printf("[VOLT] VCellMode=0x%04X\r\n", value);
+  } else {
+    debug_printf("[VOLT] VCellMode=ERR\r\n");
+  }
+  if (ReadConfigWord(ShutdownStackVoltage, &value)) {
+    debug_printf("[VOLT] ShutdownStackVoltage=%d mV\r\n", (int16_t)value * 10);
+  } else {
+    debug_printf("[VOLT] ShutdownStackVoltage=ERR\r\n");
+  }
+  if (ReadConfigWord(CUVThreshold, &value)) {
+    unsigned tenths = (value & 0xFFU) * 506U;
+    debug_printf("[VOLT] CUVThreshold=0x%02X (%u.%u mV)\r\n",
+                 value & 0xFFU, tenths / 10U, tenths % 10U);
+  } else {
+    debug_printf("[VOLT] CUVThreshold=ERR\r\n");
+  }
+}
+
+void BQ769x2_VoltageDiagnostics(void) {
+  const uint8_t pins[] = {StackVoltage, PACKPinVoltage, LDPinVoltage};
+  const char *const names[] = {"Stack", "PACK", "LD"};
+  const unsigned rounds = 5U;
+  const uint32_t period_ms = 200U;
+  PrintVoltageConfig();
+  uint32_t first = HAL_GetTick();
+  for (unsigned round = 1U; round <= rounds; ++round) {
+    uint32_t start = HAL_GetTick();
+    uint16_t da, raw[19], battery, alarm;
+    bool valid[19];
+    // 每轮重新确认 USER_VOLTS_CV，防止复位后沿用之前的量纲。
+    bool scaled = ReadConfigWord(DAConfiguration, &da);
+    for (unsigned i = 0; i < 19U; ++i) {
+      uint8_t reg = i < 16U ? (uint8_t)(Cell1Voltage + 2U * i) : pins[i - 16U];
+      valid[i] = BQ76952_ReadWord(reg, &raw[i]) == BQ_STATUS_OK;
+    }
+    bool bat_ok = BQ76952_ReadWord(BatteryStatus, &battery) == BQ_STATUS_OK;
+    bool alarm_ok = BQ76952_ReadWord(AlarmRawStatus, &alarm) == BQ_STATUS_OK;
+    debug_printf("[VOLT] %u/%u t=%lu ms\r\n", round, rounds,
+                 (unsigned long)(start - first));
+    for (unsigned i = 0; i < 16U; ++i) {
+      if (valid[i]) {
+        debug_printf("[VOLT] Cell%02u=%d mV\r\n", i + 1U, (int16_t)raw[i]);
+      } else {
+        debug_printf("[VOLT] Cell%02u=ERR\r\n", i + 1U);
+      }
+    }
+    int scale = scaled && (da & 0x04U) ? 10 : 1;
+    if (!scaled) debug_printf("[VOLT] DAConfiguration=ERR, units unknown\r\n");
+    for (unsigned i = 0; i < 3U; ++i) {
+      if (!valid[16U + i]) {
+        debug_printf("[VOLT] %s=ERR\r\n", names[i]);
+      } else {
+        debug_printf("[VOLT] %s=%d %s\r\n", names[i],
+                     (int16_t)raw[16U + i] * scale, scaled ? "mV" : "raw");
+      }
+    }
+    if (bat_ok) {
+      debug_printf("[VOLT] BAT=%04X POR=%u\r\n", battery, (battery >> 3) & 1U);
+    } else {
+      debug_printf("[VOLT] BAT=ERR\r\n");
+    }
+    if (alarm_ok) {
+      debug_printf("[VOLT] RAW=%04X SHUTV=%u FUSE=%u\r\n", alarm,
+                   (alarm >> 4) & 1U, (alarm >> 3) & 1U);
+    } else {
+      debug_printf("[VOLT] RAW=ERR\r\n");
+    }
+    // 采集和串口输出计入周期。若已超时，不再额外等待。
+    uint32_t elapsed = HAL_GetTick() - start;
+    if (round < rounds && elapsed < period_ms) {
+      Delay_ms(period_ms - elapsed);
+    }
+  }
+}
+
 static bool ReadManufacturingStatus(uint16_t *status) {
   if (!ReadConfigWord(MANUFACTURINGSTATUS, status)) {
     debug_printf("[FET] MFGS read failed after 3 attempts\r\n");

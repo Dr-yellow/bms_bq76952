@@ -460,6 +460,7 @@
 #define SWAP_TO_HDQ 0x7C40
 
 bool BQ769x2_Init(void);
+void BQ769x2_VoltageDiagnostics(void);
 bool BQ769x2_EnableFETs(void);
 
 // void BQ769x2_RestoreFactoryDefault(void);

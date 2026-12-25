@@ -72,6 +72,7 @@ void bms_app_init(void) {
     debug_printf("[ERROR] BQ76952 initialization failed\r\n");
     return;
   }
+  BQ769x2_VoltageDiagnostics();
   if (HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_3) != GPIO_PIN_RESET ||
       !BQ769x2_EnableFETs()) {
     debug_printf("[ERROR] FET setup failed or FETOFF asserted\r\n");
