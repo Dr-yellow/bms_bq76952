@@ -6,7 +6,7 @@
 #define BQ_I2C_SDA_PIN GPIO_PIN_9
 
 #define BQ_I2C_DELAY_US 5
-#define BQ_I2C_SCL_TIMEOUT_US 200U
+#define BQ_I2C_SCL_TIMEOUT_US 5000U
 
 #define SCL_LOW()                                                              \
   HAL_GPIO_WritePin(BQ_I2C_GPIO_PORT, BQ_I2C_SCL_PIN, GPIO_PIN_RESET)

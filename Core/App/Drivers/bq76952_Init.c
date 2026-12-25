@@ -244,22 +244,22 @@ void Subcommands(uint16_t command, uint16_t data, uint8_t type,
     // FET_Control, REG12_Control
     TX_Reg[2] = data & 0xff;
     if (BQ769x2_WriteRaw(0x3E, TX_Reg, 3, "SUB-W-1") == 0U) {
-      Delay_us(1000);
+      Delay_us(2000);
       TX_Buffer[0] = Checksum(TX_Reg, 3);
       TX_Buffer[1] = 0x05; // combined length of registers address and data
       (void)BQ769x2_WriteRaw(0x60, TX_Buffer, 2, "SUB-W-2");
-      Delay_us(1000);
+      Delay_us(2000);
     }
   } else if (type == W2) { // write data with 2 bytes
     // CB_Active_Cells, CB_SET_LVL
     TX_Reg[2] = data & 0xff;
     TX_Reg[3] = (data >> 8) & 0xff;
     if (BQ769x2_WriteRaw(0x3E, TX_Reg, 4, "SUB-W2-1") == 0U) {
-      Delay_us(1000);
+      Delay_us(2000);
       TX_Buffer[0] = Checksum(TX_Reg, 4);
       TX_Buffer[1] = 0x06; // combined length of registers address and data
       (void)BQ769x2_WriteRaw(0x60, TX_Buffer, 2, "SUB-W2-2");
-      Delay_us(1000);
+      Delay_us(2000);
     }
   }
 }
@@ -323,7 +323,7 @@ uint8_t BQ769x2_SetRegister(uint16_t reg_addr, uint32_t reg_data,
   if (ret != 0U) {
     return ret; // phase1 失败就不再发 phase2
   }
-  Delay_ms(2U);
+    Delay_us(2000);
 
   // phase2: 写 校验和 + 长度 到 0x60, 触发真正写入
   TX_Buffer[0] = Checksum(TX_RegData, addr_len);
