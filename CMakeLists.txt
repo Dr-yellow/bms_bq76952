@@ -49,6 +49,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
         Core/App/Debug/Com_debug.h
         Core/App/Drivers/delay.c
         Core/App/Drivers/delay.h
+        Core/Src/bq76952_diag.c
 )
 
 # Add include paths

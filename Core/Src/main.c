@@ -26,11 +26,7 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "Com_debug.h"
-// #include "IO_CTRL.h"
-#include "delay.h"
-// #include "drv_softi2c_bq769x0.h"
-// #include "i2c1.h"
-// #include "wdg.h"
+#include "bq76952_diag.h"
 
 /* USER CODE END Includes */
 
@@ -98,10 +94,8 @@ int main(void) {
   MX_USART1_UART_Init();
   MX_TIM2_Init();
   /* USER CODE BEGIN 2 */
-  debug_printf("hallo bms\r\n");
-  Delay_Init();
-
-  // I2C1_Configuration();
+  BQ_DiagStatus init = BQ_Diag_Init();
+  debug_printf("BQ76952 read-only diagnostic; wake with K2 if asleep.\r\n");
 
   /* USER CODE END 2 */
 
@@ -111,6 +105,17 @@ int main(void) {
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
+    uint16_t battery_status = 0;
+    BQ_DiagStatus rc = init;
+    if (rc == BQ_DIAG_OK) {
+      rc = BQ_Diag_ReadBatteryStatus(&battery_status);
+    }
+    if (rc == BQ_DIAG_OK) {
+      debug_printf("BatteryStatus=0x%04X\r\n", (unsigned)battery_status);
+    } else {
+      debug_printf("BQ FAIL: %s\r\n", BQ_Diag_Error(rc));
+    }
+    HAL_Delay(1000U);
   }
   /* USER CODE END 3 */
 }
