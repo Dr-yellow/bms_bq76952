@@ -69,6 +69,9 @@ void SystemClock_Config(void);
 int main(void) {
 
   /* USER CODE BEGIN 1 */
+  /* Snapshot the reset flags before HAL setup, then clear them for next boot. */
+  const uint32_t reset_csr = RCC->CSR;
+  __HAL_RCC_CLEAR_RESET_FLAGS();
 
   /* USER CODE END 1 */
 
@@ -94,6 +97,14 @@ int main(void) {
   MX_USART1_UART_Init();
   MX_TIM2_Init();
   /* USER CODE BEGIN 2 */
+  debug_printf("STM32 RESET CSR=0x%08lX PIN=%u POR_PDR=%u SW=%u IWDG=%u WWDG=%u LPWR=%u\r\n",
+               (unsigned long)reset_csr,
+               (unsigned)((reset_csr & RCC_CSR_PINRSTF) != 0U),
+               (unsigned)((reset_csr & RCC_CSR_PORRSTF) != 0U),
+               (unsigned)((reset_csr & RCC_CSR_SFTRSTF) != 0U),
+               (unsigned)((reset_csr & RCC_CSR_IWDGRSTF) != 0U),
+               (unsigned)((reset_csr & RCC_CSR_WWDGRSTF) != 0U),
+               (unsigned)((reset_csr & RCC_CSR_LPWRRSTF) != 0U));
   BQ_DiagStatus init = BQ_Diag_Init();
   debug_printf("BQ76952 read-only diagnostic; wake with K2 if asleep.\r\n");
 
