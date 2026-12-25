@@ -143,20 +143,24 @@ static uint8_t BQ769x2_ReadRaw(uint8_t cmd, uint8_t *buf, uint16_t len) {
 //       每次整字节写入，避免该竞争。
 static uint8_t s_FET_off_mask = 0x00; // 0=不强制关闭任何FET（允许器件正常导通）
 
-static void BQ769x2_SetFETState(uint8_t off_mask) {
+static bool BQ769x2_SetFETState(uint8_t off_mask) {
   uint8_t TX_Reg[3];
   uint8_t TX_Buffer[2];
-  s_FET_off_mask = off_mask & 0x0F;
+  off_mask &= 0x0FU;
   TX_Reg[0] = 0x97; // FET_CONTROL 子命令
   TX_Reg[1] = 0x00;
-  TX_Reg[2] = s_FET_off_mask; // 整字节写入（写0=释放强制关闭）
+  TX_Reg[2] = off_mask; // 整字节写入（写0=释放强制关闭）
   if (BQ769x2_WriteRaw(0x3E, TX_Reg, 3, "FET-1") == 0U) {
     Delay_us(10U);
     TX_Buffer[0] = Checksum(TX_Reg, 3);
     TX_Buffer[1] = 0x05; // 地址2字节+数据1字节+校验/长度2字节=5
-    (void)BQ769x2_WriteRaw(0x60, TX_Buffer, 2, "FET-2");
-    Delay_us(1000);
+    if (BQ769x2_WriteRaw(0x60, TX_Buffer, 2, "FET-2") == 0U) {
+      s_FET_off_mask = off_mask;
+      Delay_us(1000);
+      return true;
+    }
   }
+  return false;
 }
 
 void BQ769x2_OpenDSG(void) // 打开放电MOS管（清除DSG_OFF）
@@ -180,23 +184,15 @@ void BQ769x2_CloseCHG(void) // 关闭充电MOS管（置位CHG_OFF）
 }
 
 // 发送子命令 (子命令是 16 位,形参必须用 uint16_t,否则高字节被截断)。
-void CommandSubcommands(uint16_t command) {
-  uint8_t TX_Reg[2] = {0x00, 0x00};
-  uint8_t ret_1;
-
-  // TX_Reg in little endian format
-  TX_Reg[0] = command & 0xff;
-  TX_Reg[1] = (command >> 8) & 0xff;
-
-  ret_1 = BQ769x2_WriteRaw(0x3E, TX_Reg, 2, "SUB");
-  debug_printf("ret_1=%d (cmd=0x%04X)\r\n", ret_1, (unsigned)command);
+bool CommandSubcommands(uint16_t command) {
+  const uint8_t bytes[] = {(uint8_t)command, (uint8_t)(command >> 8)};
+  // RESET 和 FET_ENABLE 不可盲重发，ACK 丢失时器件可能已经执行。
+  uint8_t ret = IIC1_write_n_bytes(0x3E, bytes, 2U);
+  debug_printf("[SUB] cmd=0x%04X ret=%u\r\n", (unsigned)command, ret);
   Delay_ms(50U);
-
-  if (ret_1 != 0U) {
-    debug_printf("[INIT] 0x%04x FAILED - 后面的寄存器写入不会生效!\r\n",
-                 command);
-  }
+  return ret == 0U;
 }
+
 void DirectCommands(uint8_t command, uint16_t data, uint8_t type)
 // See the TRM or the BQ76952 header file for a full list of Direct Commands
 { // type: R = read, W = write
@@ -371,199 +367,236 @@ void BQ769x2_ReadFETStatus() {
   debug_printf("PDSG: %x\r\n", PDSG);
 }
 
-void BQ769x2_PrintStatus() {
-  uint16_t ms, ctrl;
-  // CONTROL_STATUS(0x00): bit6=FET_TEST_MODE, bit0=SHUTDOWN
-  DirectCommands(ControlStatus, 0x00, R);
-  ctrl = RX_data[1] * 256 + RX_data[0];
-  debug_printf("CTRL=%04X FET_TEST=%d SHUTDOWN=%d\r\n", ctrl, (ctrl >> 6) & 1,
-               ctrl & 1);
-  // BATTERY_STATUS(0x12): bit5=OVERCURRENT, bit4=UV, bit3=OV, bit2=SC, bit0=DSG
-  DirectCommands(BatteryStatus, 0x00, R);
-  debug_printf("BATT=%04X OC=%d UV=%d OV=%d SC=%d DSG=%d\r\n",
-               RX_data[1] * 256 + RX_data[0], (RX_data[0] >> 5) & 1,
-               (RX_data[0] >> 4) & 1, (RX_data[0] >> 3) & 1,
-               (RX_data[0] >> 2) & 1, RX_data[0] & 1);
-  // FET_STATUS(0x7F): bit0=CHG bit2=DSG
-  BQ769x2_ReadFETStatus();
-  // SAFETY_STATUS A/B/C - 已触发的保护
-  DirectCommands(SafetyStatusA, 0x00, R);
-  debug_printf("SFA=%04X\r\n", RX_data[1] * 256 + RX_data[0]);
-  DirectCommands(SafetyStatusB, 0x00, R);
-  debug_printf("SFB=%04X\r\n", RX_data[1] * 256 + RX_data[0]);
-  DirectCommands(SafetyStatusC, 0x00, R);
-  debug_printf("SFC=%04X\r\n", RX_data[1] * 256 + RX_data[0]);
-  // PERMANENT FAIL A/B/C
-  DirectCommands(PFStatusA, 0x00, R);
-  debug_printf("PFA=%04X\r\n", RX_data[1] * 256 + RX_data[0]);
-  DirectCommands(PFStatusB, 0x00, R);
-  debug_printf("PFB=%04X\r\n", RX_data[1] * 256 + RX_data[0]);
-  DirectCommands(PFStatusC, 0x00, R);
-  debug_printf("PFC=%04X\r\n", RX_data[1] * 256 + RX_data[0]);
-  // MANUFACTURING_STATUS(0x0057)
-  Subcommands(MANUFACTURINGSTATUS, 0x00, R, 2);
-  ms = RX_32Byte[1] * 256 + RX_32Byte[0];
-  debug_printf("MFGS=%04X BIT4=%d\r\n", ms, (ms >> 4) & 1);
-  // 回读已写入的配置，确认写寄存器是否真正生效
-  Subcommands(VCellMode, 0x00, R, 2);
-  debug_printf("VCellMode=%04X (expect 0007)\r\n",
-               RX_32Byte[1] * 256 + RX_32Byte[0]);
-  Subcommands(PowerConfig, 0x00, R, 2);
-  debug_printf("PowerConfig=%04X (expect 2D80)\r\n",
-               RX_32Byte[1] * 256 + RX_32Byte[0]);
-  Subcommands(MfgStatusInit, 0x00, R, 1);
-  debug_printf("MfgStatusInit=%02X (expect 01)\r\n", RX_32Byte[0]);
+#define MFG_FET_EN (1U << 4)
+#define BAT_CFGUPDATE (1U << 0)
+
+// 使用局部缓冲区，确认 0x3E 回显匹配后才使用 0x40 的数据。
+static bool ReadConfigWord(uint16_t address, uint16_t *value) {
+  const uint8_t addr[] = {(uint8_t)address, (uint8_t)(address >> 8)};
+  uint16_t echo;
+  if (IIC1_write_n_bytes(0x3E, addr, 2U) != 0U) {
+    return false;
+  }
+  Delay_ms(2U);
+  return BQ76952_ReadWord(0x3E, &echo) == BQ_STATUS_OK && echo == address &&
+         BQ76952_ReadWord(0x40, value) == BQ_STATUS_OK;
 }
 
-void BQ769x2_Init() {
-
-  // RESET 让芯片数字核复位重启,I2C 在重启窗口内不应答地址。
-  // 必须轮询 INITCOMP 确认芯片就绪,否则下一条 SET_CFGUPDATE 会报
-  // "Device Address NACK" (ret_1=1)。
-  if (BQ769x2_WaitReadyAfterReset(5000U) == 0U) {
-    debug_printf("[INIT] chip offline after RESET, re-wake and retry\r\n");
-    (void)BQ76952_Wakeup();
-    (void)BQ769x2_WaitReadyAfterReset(3000U);
+static bool ReadManufacturingStatus(uint16_t *status) {
+  if (!ReadConfigWord(MANUFACTURINGSTATUS, status) || *status == 0xFFFFU) {
+    debug_printf("[FET] MFGS read failed\r\n");
+    return false;
   }
+  debug_printf("MFGS=%04X BIT4=%d\r\n", *status, (*status & MFG_FET_EN) != 0U);
+  return true;
+}
 
-  CommandSubcommands(SET_CFGUPDATE);
-  Delay_ms(1000);
+static bool CheckProtectionStatus(void) {
+  const uint8_t regs[] = {SafetyStatusA, SafetyStatusB, SafetyStatusC,
+                          PFStatusA, PFStatusB, PFStatusC, PFStatusD};
+  for (size_t i = 0; i < sizeof(regs); ++i) {
+    uint8_t status = 0U;
+    if (BQ769x2_ReadRaw(regs[i], &status, 1U) != 0U || status != 0U) {
+      debug_printf("[FET] protection check failed reg=%02X value=%02X\r\n",
+                   regs[i], status);
+      return false;
+    }
+  }
+  return true;
+}
 
+bool BQ769x2_EnableFETs(void) {
+  uint16_t status;
+  if (!CheckProtectionStatus() || !ReadManufacturingStatus(&status)) {
+    return false;
+  }
+  if ((status & MFG_FET_EN) == 0U) {
+    // 0x0022 是翻转命令。即使未收到 ACK 也只回读，不重发。
+    bool ack = CommandSubcommands(FET_ENABLE);
+    if (!ReadManufacturingStatus(&status) || !ack || !(status & MFG_FET_EN)) {
+      return false;
+    }
+  }
+  // 同时解除 CHG_OFF 和 DSG_OFF，实际导通仍由器件保护逻辑决定。
+  return CheckProtectionStatus() &&
+         BQ769x2_SetFETState(s_FET_off_mask & ~0x05U);
+}
+
+void BQ769x2_PrintStatus(void) {
+  uint16_t value;
+  (void)ReadManufacturingStatus(&value);
+  if (ReadConfigWord(MfgStatusInit, &value)) {
+    debug_printf("MfgStatusInit=%04X\r\n", value);
+  }
+  const uint8_t regs[] = {ControlStatus, BatteryStatus, FETStatus, SafetyStatusA,
+                          SafetyStatusB, SafetyStatusC, PFStatusA, PFStatusB,
+                          PFStatusC, PFStatusD};
+  for (size_t i = 0; i < sizeof(regs); ++i) {
+    uint8_t data[2];
+    uint8_t len = (regs[i] == ControlStatus || regs[i] == BatteryStatus) ? 2U : 1U;
+    if (BQ769x2_ReadRaw(regs[i], data, len) != 0U) {
+      continue;
+    }
+    if (regs[i] == FETStatus) {
+      debug_printf("FETStatus=%02X DSG=%u CHG=%u\r\n", data[0],
+                   (data[0] >> 2) & 1U, data[0] & 1U);
+    } else {
+      value = len == 2U ? (uint16_t)(data[0] | (data[1] << 8)) : data[0];
+      debug_printf("[STATUS] reg=%02X value=%04X\r\n", regs[i], value);
+    }
+  }
+}
+
+static const struct {
+  uint16_t address;
+  uint16_t value;
+  uint8_t width;
+} initSettings[] = {
   // Setting the DSLP_LDO bit allows the LDOs to remain active when the device
   // goes into Deep Sleep mode Set wake speed bits to 00 for best performance
-  BQ769x2_SetRegister(PowerConfig, 0x2D80, 2);
-  Delay_ms(1000);
+  {PowerConfig, 0x2D80, 2},
 
   // 'REG0 Config' - set REG0_EN bit to enable pre-regulator
-  BQ769x2_SetRegister(REG0Config, 0x01, 1);
-  Delay_ms(1000);
+  {REG0Config, 0x01, 1},
 
   // 'REG12 Config' - Enable REG1 with 3.3V output (0x0D for 3.3V, 0x0F for
   // 5V)
-  BQ769x2_SetRegister(REG12Config, 0x0D, 1);
-  Delay_ms(1000);
+  {REG12Config, 0x0D, 1},
 
   // Set DFETOFF pin to control BOTH CHG and DSG FET - 0x92FB = 0x42 (set to
   // 0x00 to disable)
-  BQ769x2_SetRegister(DFETOFFPinConfig, 0x42, 1);
-  Delay_ms(1000);
+  {DFETOFFPinConfig, 0x42, 1},
 
   // Set up ALERT Pin - 0x92FC = 0x2A
   // This configures the ALERT pin to drive high (REG1 voltage) when enabled.
   // The ALERT pin can be used as an interrupt to the MCU when a protection
   // has triggered or new measurements are available
-  BQ769x2_SetRegister(ALERTPinConfig, 0x2A, 1);
-  Delay_ms(1000);
+  {ALERTPinConfig, 0x2A, 1},
 
   // Set TS1 to measure Cell Temperature - 0x92FD = 0x07
-  BQ769x2_SetRegister(TS1Config, 0x07, 1);
-  Delay_ms(1000);
+  {TS1Config, 0x07, 1},
 
   // Set TS3 to measure FET Temperature - 0x92FF = 0x0F
-  BQ769x2_SetRegister(TS3Config, 0x0F, 1);
-  Delay_ms(1000);
+  {TS3Config, 0x0F, 1},
 
-  // Set HDQ to measure Cell Temperature - 0x9300 = 0x07
-  BQ769x2_SetRegister(HDQPinConfig, 0x00, 1);
-  // No thermistor installed on EVM HDQ pin, so set to 0x00
-  Delay_ms(1000);
+  // No thermistor installed on HDQ.
+  {HDQPinConfig, 0x00, 1},
 
   // 'VCell Mode' - 0x9304; each bit enables that cell input for protection.
   // 0x0000 = all 16 cells enabled. For a 3-cell pack only cells 1..3 may be
   // enabled, otherwise the unused inputs (4..16) trip CUV/COV and the FETs
   // are held off.
-  BQ769x2_SetRegister(VCellMode, 0x0007, 2);
-  Delay_ms(1000);
+  {VCellMode, 0x0007, 2},
 
   // Enable protections in 'Enabled Protections A' 0x9261 = 0xBC
   // Enables SCD (short-circuit), OCD1 (over-current in discharge), OCC
   // (over-current in charge), COV (over-voltage), CUV (under-voltage)
-  BQ769x2_SetRegister(EnabledProtectionsA, 0xBC, 1);
-  Delay_ms(1000);
+  {EnabledProtectionsA, 0xBC, 1},
 
   // Enable all protections in 'Enabled Protections B' 0x9262 = 0xF7
   // Enables OTF (over-temperature FET), OTINT (internal over-temperature),
   // OTD (over-temperature in discharge), OTC (over-temperature in charge),
   // UTINT (internal under-temperature), UTD (under-temperature in discharge),
   // UTC (under-temperature in charge)
-  BQ769x2_SetRegister(EnabledProtectionsB, 0xF7, 1);
-  Delay_ms(1000);
+  {EnabledProtectionsB, 0xF7, 1},
 
   // 'Default Alarm Mask' - 0x..82 Enables the FullScan and ADScan bits,
   // default value = 0xF800
-  BQ769x2_SetRegister(DefaultAlarmMask, 0xF882, 2);
-  Delay_ms(1000);
+  {DefaultAlarmMask, 0xF882, 2},
 
   // Set up Cell Balancing Configuration - 0x9335 = 0x03   -  Automated
   // balancing while in Relax or Charge modes Also see "Cell Balancing with
   // BQ769x2 Battery Monitors" document on ti.com
-  BQ769x2_SetRegister(BalancingConfiguration, 0x03, 1);
-  Delay_ms(1000);
+  {BalancingConfiguration, 0x03, 1},
 
   // Set up CUV (under-voltage) Threshold - 0x9275 = 0x31 (2479 mV)
   // CUV Threshold is this value multiplied by 50.6mV
-  BQ769x2_SetRegister(CUVThreshold, 0x31, 1);
-  Delay_ms(1000);
+  {CUVThreshold, 0x31, 1},
 
   // Set up COV (over-voltage) Threshold - 0x9278 = 0x55 (4301 mV)
   // COV Threshold is this value multiplied by 50.6mV
-  BQ769x2_SetRegister(COVThreshold, 0x55, 1);
-  Delay_ms(1000);
+  {COVThreshold, 0x55, 1},
 
   // Set up OCC (over-current in charge) Threshold - 0x9280 = 0x05 (10 mV =
   // 10A across 1mOhm sense resistor) Units in 2mV
-  BQ769x2_SetRegister(OCCThreshold, 0x05, 1);
-  Delay_ms(1000);
+  {OCCThreshold, 0x05, 1},
 
   // Set up OCD1 Threshold - 0x9282 = 0x0A (20 mV = 20A across 1mOhm sense
   // resistor) units of 2mV
-  BQ769x2_SetRegister(OCD1Threshold, 0x0A, 1);
-  Delay_ms(1000);
+  {OCD1Threshold, 0x0A, 1},
 
   // Set up SCD Threshold - 0x9286 = 0x05 (100 mV = 100A across 1mOhm sense
   // resistor)  0x05=100mV
-  BQ769x2_SetRegister(SCDThreshold, 0x05, 1);
-  Delay_ms(1000);
+  {SCDThreshold, 0x05, 1},
 
   // Set up SCD Delay - 0x9287 = 0x03 (30 us) Enabled with a delay of (value -
   // 1) * 15 µs; min value of 1
-  BQ769x2_SetRegister(SCDDelay, 0x03, 1);
-  Delay_ms(1000);
+  {SCDDelay, 0x03, 1},
 
   // Set up SCDL Latch Limit to 1 to set SCD recovery only with load removal
   // 0x9295 = 0x01 If this is not set, then SCD will recover based on time
   // (SCD Recovery Time parameter).
-  BQ769x2_SetRegister(SCDLLatchLimit, 0x01, 1);
-  Delay_ms(1000);
+  {SCDLLatchLimit, 0x01, 1},
 
-  // 'Mfg Status Init' - 0x9343 = 0x0001
-  // bit0(FET_EN)=1：每次 RESET 后 FET
-  // 直接进入正常控制，避免FET测试模式(MOS关闭)
-  BQ769x2_SetRegister(MfgStatusInit, 0x0001, 1);
-  Delay_ms(1000);
+};
 
-  // Exit CONFIGUPDATE mode  - Subcommand 0x0092
-  CommandSubcommands(EXIT_CFGUPDATE);
-  Delay_ms(1000);
-
-  // 读回验证: I2C ACK 不等于真的写进去了。读几个关键寄存器确认配置生效。
-  // RAM 寄存器随时可读, 退出 CONFIG_UPDATE 后仍能读。
-  {
-    uint32_t r;
-    r = BQ769x2_ReadRegister(EnabledProtectionsA, 1);
-    debug_printf(
-        "[VERIFY] EnabledProtectionsA(0x9261)=0x%02lX (expect 0xBC)\r\n",
-        (unsigned long)r);
-    r = BQ769x2_ReadRegister(VCellMode, 2);
-    debug_printf("[VERIFY] VCellMode(0x9304)=0x%04lX (expect 0x0007)\r\n",
-                 (unsigned long)r);
-    r = BQ769x2_ReadRegister(COVThreshold, 1);
-    debug_printf("[VERIFY] COVThreshold(0x9278)=0x%02lX (expect 0x55)\r\n",
-                 (unsigned long)r);
-    r = BQ769x2_ReadRegister(CUVThreshold, 1);
-    debug_printf("[VERIFY] CUVThreshold(0x9275)=0x%02lX (expect 0x31)\r\n",
-                 (unsigned long)r);
+static bool WriteAndVerify(uint16_t address, uint16_t value, uint8_t width) {
+  if (BQ769x2_SetRegister(address, value, width) != 0U) {
+    return false;
   }
+  Delay_ms(1000U);
+  uint16_t actual;
+  if (!ReadConfigWord(address, &actual)) {
+    debug_printf("[VERIFY] reg=%04X read failed\r\n", address);
+    return false;
+  }
+  if (width == 1U) {
+    actual &= 0xFFU;
+  }
+  if (actual != value) {
+    debug_printf("[VERIFY] reg=%04X expected=%04X got=%04X\r\n",
+                 address, value, actual);
+    return false;
+  }
+  return true;
+}
+
+static bool ConfigureRAM(void) {
+  for (size_t i = 0; i < sizeof(initSettings) / sizeof(initSettings[0]); ++i) {
+    if (!WriteAndVerify(initSettings[i].address, initSettings[i].value,
+                        initSettings[i].width)) {
+      return false;
+    }
+  }
+  // 0x9343 是两个字节，保留原 PF_EN、OTPW_EN 等位，仅设置 Bit4。
+  uint16_t initial;
+  return ReadConfigWord(MfgStatusInit, &initial) && initial != 0xFFFFU &&
+         WriteAndVerify(MfgStatusInit, initial | MFG_FET_EN, 2U);
+}
+
+bool BQ769x2_Init(void) {
+  uint16_t battery;
+  if (!BQ769x2_WaitReadyAfterReset(5000U)) {
+    (void)BQ76952_Wakeup();
+    if (!BQ769x2_WaitReadyAfterReset(3000U)) {
+      return false;
+    }
+  }
+  bool entered = CommandSubcommands(SET_CFGUPDATE);
+  Delay_ms(1000U);
+  bool configured = entered &&
+      BQ76952_ReadWord(BatteryStatus, &battery) == BQ_STATUS_OK &&
+      (battery & BAT_CFGUPDATE) && ConfigureRAM();
+
+  // 即使中途失败也尝试退出配置模式，避免持续暂停正常保护。
+  bool exited = CommandSubcommands(EXIT_CFGUPDATE);
+  Delay_ms(1000U);
+  if (!exited || BQ76952_ReadWord(BatteryStatus, &battery) != BQ_STATUS_OK ||
+      (battery & BAT_CFGUPDATE)) {
+    debug_printf("[INIT] EXIT_CFGUPDATE not confirmed\r\n");
+    return false;
+  }
+  return configured;
 }
 
 uint16_t BQ769x2_ReadAlarmStatus() {

@@ -459,13 +459,14 @@
 #define SWAP_TO_SPI 0x7C35
 #define SWAP_TO_HDQ 0x7C40
 
-void BQ769x2_Init();
+bool BQ769x2_Init(void);
+bool BQ769x2_EnableFETs(void);
 
 // void BQ769x2_RestoreFactoryDefault(void);
 // void BQ769x2_FactoryReset(void);
 // uint8_t I2C_WriteReg(uint8_t reg_addr, uint8_t *reg_data, uint8_t datalen);
 // void BQ769x2_SetRegister(uint16_t reg_addr, uint32_t reg_data, uint8_t datalen);
-void CommandSubcommands(uint16_t command);
+bool CommandSubcommands(uint16_t command);
 // uint16_t BQ769x2_ReadAlarmStatus();
 void BQ769x2_OpenDSG(void);
 void BQ769x2_CloseDSG(void);

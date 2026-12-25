@@ -58,33 +58,28 @@ void bms_app_init(void) {
                    BQ76952_I2CStageString(BQ76952_GetLastI2CStage()),
                    BQ76952_I2CStatusString(BQ76952_GetLastI2CError()),
                    (int)BQ76952_GetLastI2CError());
+      return;
     }
   }
 
-  debug_printf("[4] Polling full BQ76952 state...\r\n");
-  CommandSubcommands(BQ769x2_RESET);
+  debug_printf("[4] Reset and configure BQ76952...\r\n");
+  if (!CommandSubcommands(BQ769x2_RESET)) {
+    debug_printf("[ERROR] RESET failed\r\n");
+    return;
+  }
   Delay_ms(60U);
-  BQ769x2_Init();
-  Delay_ms(10U);
-  // 二次RESET：MfgStatusInit(FET_EN=1) 是Init中写入的，只有RESET时才会被采样。
-  // 第一次RESET在写入之前，FET_EN仍为0；再RESET一次即可让FET_EN自动置1退出FET测试模式
-  CommandSubcommands(BQ769x2_RESET);
-  Delay_ms(60U);
-  BQ769x2_Init();
-  Delay_ms(10U);
-  CommandSubcommands(FET_ENABLE); // Enable the CHG and DSG FETs
-
-  BQ769x2_OpenDSG(); // keep discharge FET on
-  BQ769x2_OpenCHG(); // keep charge FET on
-  Delay_ms(10);
-  CommandSubcommands(
-      SLEEP_DISABLE); // Sleep mode is enabled by default. For this example,
-                      // Sleep is disabled to demonstrate full-speed
-                      // measurements in Normal mode.
-
-  Delay_ms(300);
-  BQ769x2_PrintStatus(); // 诊断：确认FET状态与MOS是否打开（此处应为 DSG=1
-  //                        // CHG=1）
-  PB15_ONOFF(1);         // 亮灯
-  Delay_ms(1000);
+  if (!BQ769x2_Init() || !CommandSubcommands(SLEEP_DISABLE)) {
+    debug_printf("[ERROR] BQ76952 initialization failed\r\n");
+    return;
+  }
+  if (HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_3) != GPIO_PIN_RESET ||
+      !BQ769x2_EnableFETs()) {
+    debug_printf("[ERROR] FET setup failed or FETOFF asserted\r\n");
+    BQ769x2_PrintStatus();
+    return;
+  }
+  Delay_ms(300U);
+  BQ769x2_PrintStatus();
+  PB15_ONOFF(1); // 初始化完成，实际 MOS 状态见 FETStatus
+  Delay_ms(1000U);
 }
