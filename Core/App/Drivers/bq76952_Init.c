@@ -143,23 +143,66 @@ static uint8_t BQ769x2_ReadRaw(uint8_t cmd, uint8_t *buf, uint16_t len) {
 //       每次整字节写入，避免该竞争。
 static uint8_t s_FET_off_mask = 0x00; // 0=不强制关闭任何FET（允许器件正常导通）
 
+static void LogFETBus(const char *label) {
+  int scl = HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_8);
+  int sda = HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_9);
+  debug_printf("[FET] %s SCL=%d SDA=%d\r\n", label, scl, sda);
+}
+
+// 仅在启动诊断时读状态，不在两个写阶段之间插入其他 I2C 事务。
+static void LogFETStatus(const char *label) {
+  uint16_t value;
+  uint8_t fet;
+  LogFETBus(label);
+  if (BQ76952_ReadWord(AlarmStatus, &value) == BQ_STATUS_OK) {
+    debug_printf("[FET] %s AlarmStatus=0x%04X\r\n", label, value);
+  } else {
+    debug_printf("[FET] %s AlarmStatus read failed\r\n", label);
+  }
+  if (BQ76952_ReadWord(AlarmRawStatus, &value) == BQ_STATUS_OK) {
+    debug_printf("[FET] %s AlarmRawStatus=0x%04X\r\n", label, value);
+  } else {
+    debug_printf("[FET] %s AlarmRawStatus read failed\r\n", label);
+  }
+  if (I2C1_ReadByte(&fet, 1U, FETStatus, DEV_ADDR) == ENABLE) {
+    debug_printf("[FET] %s FETStatus=0x%02X DSG=%u CHG=%u\r\n",
+                 label, fet, (fet >> 2) & 1U, fet & 1U);
+  } else {
+    debug_printf("[FET] %s FETStatus read failed\r\n", label);
+  }
+}
+
 static bool BQ769x2_SetFETState(uint8_t off_mask) {
-  uint8_t TX_Reg[3];
-  uint8_t TX_Buffer[2];
+  const uint8_t max_attempts = 3U;
   off_mask &= 0x0FU;
-  TX_Reg[0] = 0x97; // FET_CONTROL 子命令
-  TX_Reg[1] = 0x00;
-  TX_Reg[2] = off_mask; // 整字节写入（写0=释放强制关闭）
-  if (BQ769x2_WriteRaw(0x3E, TX_Reg, 3, "FET-1") == 0U) {
-    Delay_us(10U);
-    TX_Buffer[0] = Checksum(TX_Reg, 3);
-    TX_Buffer[1] = 0x05; // 地址2字节+数据1字节+校验/长度2字节=5
-    if (BQ769x2_WriteRaw(0x60, TX_Buffer, 2, "FET-2") == 0U) {
-      s_FET_off_mask = off_mask;
-      Delay_us(1000);
-      return true;
+  uint8_t payload[] = {(uint8_t)FET_CONTROL, (uint8_t)(FET_CONTROL >> 8), off_mask};
+  const uint8_t commit[] = {Checksum(payload, sizeof(payload)), 0x05U};
+
+  // 总线恢复后 0x3E 的暂存数据不一定有效，必须从第一阶段重新开始。
+  for (uint8_t attempt = 1U; attempt <= max_attempts; ++attempt) {
+    uint8_t phase = 1U;
+    uint8_t ret = IIC1_write_n_bytes(0x3E, payload, sizeof(payload));
+    if (ret == 0U) {
+      Delay_ms(2U);
+      phase = 2U;
+      ret = IIC1_write_n_bytes(0x60, commit, sizeof(commit));
+      if (ret == 0U) {
+        s_FET_off_mask = off_mask;
+        Delay_us(1000U);
+        debug_printf("[FET] write ACK attempt=%u mask=0x%02X\r\n", attempt, off_mask);
+        return true;
+      }
+    }
+    LogFETBus("before recovery");
+    debug_printf("[FET-%u] attempt=%u/%u ret=%u error=%s\r\n", phase, attempt,
+                 max_attempts, ret, BQ76952_I2CStatusString(BQ76952_GetLastI2CError()));
+    BQ_I2C_RecoverBus();
+    if (attempt < max_attempts) {
+      (void)BQ76952_Wakeup();
+      Delay_ms(50U);
     }
   }
+  debug_printf("[FET] FET_CONTROL failed after %u attempts\r\n", max_attempts);
   return false;
 }
 
@@ -418,8 +461,13 @@ bool BQ769x2_EnableFETs(void) {
     }
   }
   // 同时解除 CHG_OFF 和 DSG_OFF，实际导通仍由器件保护逻辑决定。
-  return CheckProtectionStatus() &&
-         BQ769x2_SetFETState(s_FET_off_mask & ~0x05U);
+  LogFETStatus("before");
+  if (!CheckProtectionStatus()) {
+    return false;
+  }
+  bool written = BQ769x2_SetFETState(s_FET_off_mask & ~0x05U);
+  LogFETStatus("after");
+  return written;
 }
 
 void BQ769x2_PrintStatus(void) {
