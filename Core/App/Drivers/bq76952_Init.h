@@ -472,6 +472,12 @@ void BQ769x2_CloseDSG(void);
 void BQ769x2_OpenCHG(void);
 void BQ769x2_CloseCHG(void);
 void BQ769x2_PrintStatus(void);
-// void BQ76952_GETDATA();
+void BQ76952_GETDATA(void);
+
+
+
+#define R 0  // Read; Used in DirectCommands and Subcommands functions
+#define W 1  // Write; Used in DirectCommands and Subcommands functions
+#define W2 2 // Write data with two bytes; Used in Subcommands function
 
 #endif
