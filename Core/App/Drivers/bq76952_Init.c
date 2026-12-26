@@ -110,19 +110,27 @@ static uint8_t BQ769x2_WriteRaw(uint8_t cmd, const uint8_t *data, uint8_t len,
   return ret;
 }
 
-// 通用 I2C 读事务: 失败时恢复总线 + 唤醒芯片, 最多重试 3 次。返回 0=成功。
-// 芯片进 SLEEP 后不应答地址, 这里靠 WAKE 脉冲唤醒后重试, 避免读到全 0。
+// 含首次读取共尝试最多 3 次，失败时恢复总线并发送唤醒脉冲。
 static uint8_t BQ769x2_ReadRaw(uint8_t cmd, uint8_t *buf, uint16_t len) {
   uint8_t attempt;
   BQ_I2C_Stage_t stage;
   for (attempt = 0U; attempt < 3U; attempt++) {
     if (I2C1_ReadByte(buf, len, cmd, DEV_ADDR) == ENABLE) {
+      if (attempt > 0U) {
+        debug_printf("[I2C-RD] cmd=0x%02X retry success (try %u)\r\n",
+                     cmd, attempt + 1U);
+      }
       return 0U;
     }
-    (void)BQ_I2C_GetReadError(&stage);
+    BQ_I2C_Status_t err = BQ_I2C_GetReadError(&stage);
+    // 读取函数返回后、恢复总线前的电平。
+    uint32_t pins = GPIOB->IDR;
     debug_printf(
-        "[I2C-RD] cmd=0x%02X fail stage=%s (try %u), recover & wake\r\n", cmd,
-        BQ76952_I2CStageString(stage), attempt + 1U);
+        "[I2C-RD] cmd=0x%02X fail stage=%s err=%s SCL=%u SDA=%u "
+        "(try %u), recover & wake\r\n", cmd,
+        BQ76952_I2CStageString(stage), BQ76952_I2CStatusString(err),
+        (unsigned)((pins & GPIO_PIN_8) != 0U),
+        (unsigned)((pins & GPIO_PIN_9) != 0U), attempt + 1U);
     BQ_I2C_RecoverBus();
     (void)BQ76952_Wakeup();
     Delay_ms(50U);

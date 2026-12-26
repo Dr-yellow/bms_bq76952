@@ -5,7 +5,7 @@
 #define BQ_I2C_SCL_PIN GPIO_PIN_8
 #define BQ_I2C_SDA_PIN GPIO_PIN_9
 
-#define BQ_I2C_DELAY_US 5
+#define BQ_I2C_DELAY_US 10U
 #define BQ_I2C_SCL_TIMEOUT_US 5000U
 
 #define SCL_LOW()                                                              \

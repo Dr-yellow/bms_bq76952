@@ -111,17 +111,17 @@ HAL_TIM_Base_Start_IT(&htim2);
   /* USER CODE BEGIN WHILE */
   while (1) {
 
-    // if (Flag_100ms)
-    // {
-    //     Flag_100ms = 0;
+    if (Flag_100ms)
+    {
+        Flag_100ms = 0;
 
-    //     debug_printf("100ms Task Running!\r\n");
-    //     BQ76952_GETDATA();
-    //     // BQ76952电压采集
-    //     // 电流采集
-    //     // 温度采集
-    //     // 故障检测
-    // }
+        debug_printf("100ms Task Running!\r\n");
+        BQ76952_GETDATA();
+        // BQ76952电压采集
+        // 电流采集
+        // 温度采集
+        // 故障检测
+    }
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
