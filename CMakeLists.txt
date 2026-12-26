@@ -49,7 +49,14 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
         Core/App/Debug/Com_debug.h
         Core/App/Drivers/delay.c
         Core/App/Drivers/delay.h
-        Core/Src/bq76952_diag.c
+        Core/App/Drivers/bq76952_i2c.c
+        Core/App/Drivers/bq76952_i2c.h
+        Core/App/BSP/bms_app.c
+        Core/App/BSP/bms_app.h
+        Core/App/Drivers/bq76952_Init.c
+        Core/App/Drivers/bq76952_Init.h
+        Core/App/Drivers/bq76952.c
+        Core/App/Drivers/bq76952.h
 )
 
 # Add include paths
@@ -57,6 +64,7 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user defined include paths
     Core/App/Debug
     Core/App/Drivers
+    Core/App/BSP
 )
 
 # Add project symbols (macros)
