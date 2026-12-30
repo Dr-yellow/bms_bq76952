@@ -19,8 +19,6 @@
 #define SCL_READ() HAL_GPIO_ReadPin(BQ_I2C_GPIO_PORT, BQ_I2C_SCL_PIN)
 #define SDA_READ() HAL_GPIO_ReadPin(BQ_I2C_GPIO_PORT, BQ_I2C_SDA_PIN)
 
-
-
 static BQ_I2C_Status_t BQ_I2C_WaitSCLHigh(void) {
   uint32_t elapsed = 0U;
 
@@ -217,8 +215,8 @@ BQ_I2C_Status_t BQ_I2C_GetReadError(BQ_I2C_Stage_t *stage) {
 
 FunctionalState I2C1_ReadByte(uint8_t *pBuffer, uint16_t length,
                               uint16_t ReadAddress, uint8_t DeviceAddress) {
-  const uint8_t address = (uint8_t)((DeviceAddress & 0xFEU) |
-                                    ((ReadAddress & 0x0700U) >> 7));
+  const uint8_t address =
+      (uint8_t)((DeviceAddress & 0xFEU) | ((ReadAddress & 0x0700U) >> 7));
   if (pBuffer == NULL || length == 0U) {
     read_stage = BQ_I2C_STAGE_NONE;
     read_error = BQ_I2C_ERR_PARAM;
@@ -227,33 +225,89 @@ FunctionalState I2C1_ReadByte(uint8_t *pBuffer, uint16_t length,
 
   read_stage = BQ_I2C_STAGE_START;
   read_error = BQ_I2C_Start();
-  if (read_error != BQ_I2C_OK) return DISABLE;
+  if (read_error != BQ_I2C_OK)
+    return DISABLE;
 
   /* WriteByte checks the slave ACK on each transmitted byte. */
   read_stage = BQ_I2C_STAGE_DEVICE_WRITE;
   read_error = BQ_I2C_WriteByte(address);
-  if (read_error != BQ_I2C_OK) goto stop;
+  if (read_error != BQ_I2C_OK)
+    goto stop;
 
   read_stage = BQ_I2C_STAGE_COMMAND;
   read_error = BQ_I2C_WriteByte((uint8_t)ReadAddress);
-  if (read_error != BQ_I2C_OK) goto stop;
+  if (read_error != BQ_I2C_OK)
+    goto stop;
 
   read_stage = BQ_I2C_STAGE_REPEATED_START;
   read_error = BQ_I2C_Start();
-  if (read_error != BQ_I2C_OK) goto stop;
+  if (read_error != BQ_I2C_OK)
+    goto stop;
 
   read_stage = BQ_I2C_STAGE_DEVICE_READ;
   read_error = BQ_I2C_WriteByte(address | 1U);
-  if (read_error != BQ_I2C_OK) goto stop;
+  if (read_error != BQ_I2C_OK)
+    goto stop;
 
   for (uint16_t i = 0U; i < length; ++i) {
     read_stage = i == 0U ? BQ_I2C_STAGE_READ_LOW : BQ_I2C_STAGE_READ_HIGH;
     read_error = BQ_I2C_ReadByte(&pBuffer[i], i + 1U < length);
-    if (read_error != BQ_I2C_OK) goto stop;
+    if (read_error != BQ_I2C_OK)
+      goto stop;
   }
   read_stage = BQ_I2C_STAGE_NONE;
 
 stop:
   BQ_I2C_Stop();
   return read_error == BQ_I2C_OK ? ENABLE : DISABLE;
+}
+
+/**
+ * @file   I2C_ReceiveByte
+ * @brief  数据从高位到低位
+ * @param  无
+ * @retval I2C总线返回的数据
+ */
+static uint8_t I2C1_ReceiveByte(void) {
+  uint8_t i = 8;
+  uint8_t ReceiveByte = 0;
+
+  SDA_RELEASE();
+  while (i--) {
+    ReceiveByte <<= 1;
+    SCL_LOW();
+    Delay_us(BQ_I2C_DELAY_US);
+
+    SCL_RELEASE();
+    Delay_us(BQ_I2C_DELAY_US);
+
+    if (SDA_READ()) {
+      ReceiveByte |= 0x01;
+    }
+  }
+  SCL_LOW();
+  return ReceiveByte;
+}
+uint8_t IIC1_read_one_byte(uint16_t ReadAddr)
+ {
+  uint8_t temp = 0;
+  BQ_I2C_Start();
+  BQ_I2C_WriteByte(0x08 << 1); // 发送器件地址0XA0,写数据
+
+  (void)BQ_I2C_WaitSCLHigh();
+
+  BQ_I2C_WriteByte(ReadAddr); // 发送低地址
+
+  (void)BQ_I2C_WaitSCLHigh();
+
+  BQ_I2C_Start();
+  BQ_I2C_WriteByte(0X11); // 进入接收模式
+
+  (void)BQ_I2C_WaitSCLHigh();
+
+  temp = I2C1_ReceiveByte();
+  // I2C1_Stop(); // 产生一个停止条件
+  BQ_I2C_Stop();
+
+  return temp;
 }

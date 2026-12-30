@@ -21,6 +21,10 @@ typedef struct {
 } BQ_State_t;
 
 /* BQ76952 7-bit address is 0x08; wire address bytes are 0x10/0x11. */
+BQ_Status_t BQ76952_ReadDAStatus6(uint8_t data[32]);
+BQ_Status_t BQ76952_ReadDAStatus7(uint8_t data[32]);
+/** @brief 按直接命令读取一个字节的安全状态。 */
+BQ_Status_t BQ76952_ReadStatus(uint8_t command, uint8_t *value);
 BQ_Status_t BQ76952_ReadWord(uint8_t command, uint16_t *value);
 /* 读 RAM 数据存储器寄存器: 先把地址写到命令 0x3E, 再从命令 0x40 读 datalen(1~4) 字节。
  * 返小端值; 任何 I2C 失败返回 0xFFFFFFFF。 */

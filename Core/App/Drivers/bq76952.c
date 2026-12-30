@@ -107,6 +107,11 @@ static BQ_Status_t BQ76952_ReadBytes(uint8_t command, uint8_t *data, uint16_t le
     return result == ENABLE ? BQ_STATUS_OK : BQ_STATUS_ERR_I2C;
 }
 
+/** @brief 只读取指定状态字节，不跨入相邻的警报寄存器。 */
+BQ_Status_t BQ76952_ReadStatus(uint8_t command, uint8_t *value) {
+    return BQ76952_ReadBytes(command, value, 1U);
+}
+
 BQ_Status_t BQ76952_ReadWord(uint8_t command, uint16_t *value)
 {
     uint8_t data[2];
@@ -143,6 +148,7 @@ uint32_t BQ769x2_ReadRegister(uint16_t reg_addr, uint8_t datalen) {
         return 0xFFFFFFFFU;
     }
 
+    Delay_us(2000U); // 等待 0x3E 请求的数据装载到 0x40
     /* 第 2 段: repeated start 从命令 0x40 读 datalen 字节。 */
     if (BQ76952_ReadBytes(BQ76952_CMD_DM_READ, buf, datalen) != BQ_STATUS_OK) {
         return 0xFFFFFFFFU;
@@ -212,4 +218,29 @@ const char *BQ76952_I2CStatusString(BQ_I2C_Status_t status)
     case BQ_I2C_ERR_NACK: return "NACK";
     default: return "UNKNOWN";
     }
+}
+
+// ZHCU948B 表 4-6：一次读取同一帧的整数、小数和计时器，校验后再发布。
+static BQ_Status_t ReadDAFrame(uint8_t id, uint8_t data[32]) {
+    const uint8_t command[] = {id, 0x00};
+    uint8_t frame[36]; // 0x3E～0x61：回显、32 字节数据、校验和、长度
+    if (!data) return BQ_STATUS_ERR_PARAM;
+    if (IIC1_write_n_bytes(0x3E, command, 2U)) return BQ_STATUS_ERR_I2C;
+    Delay_us(2000U);
+    if (BQ76952_ReadBytes(0x3E, frame, sizeof frame) != BQ_STATUS_OK ||
+        frame[0] != command[0] || frame[1] != command[1] || frame[35] != sizeof frame)
+        return BQ_STATUS_ERR_I2C;
+    uint8_t sum = 0;
+    for (unsigned i = 0; i < 35; ++i) sum += frame[i];
+    if (sum != 0xFFU) return BQ_STATUS_ERR_I2C;
+    for (unsigned i = 0; i < 32; ++i) data[i] = frame[i + 2];
+    return BQ_STATUS_OK;
+}
+
+BQ_Status_t BQ76952_ReadDAStatus6(uint8_t data[32]) {
+    return ReadDAFrame(0x76U, data);
+}
+
+BQ_Status_t BQ76952_ReadDAStatus7(uint8_t data[32]) {
+    return ReadDAFrame(0x77U, data);
 }

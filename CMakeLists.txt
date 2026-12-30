@@ -57,6 +57,13 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
         Core/App/Drivers/bq76952_Init.h
         Core/App/Drivers/bq76952.c
         Core/App/Drivers/bq76952.h
+        Core/App/BSP/Core/bms_monitor.h
+        Core/App/BSP/Core/bms_monitor.c
+        Core/App/BSP/Core/bms_protectInit.c
+        Core/App/BSP/Core/bms_analysis.c
+        Core/App/BSP/Core/bms_global.c
+        Core/App/BSP/Core/bms_utils.c
+        # Core/App/BSP/Core/bms_energy.c
 )
 
 # Add include paths
@@ -65,6 +72,7 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     Core/App/Debug
     Core/App/Drivers
     Core/App/BSP
+    Core/App/BSP/Core
 )
 
 # Add project symbols (macros)
