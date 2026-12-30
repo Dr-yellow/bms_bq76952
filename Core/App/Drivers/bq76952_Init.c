@@ -1,3 +1,4 @@
+#include <stddef.h>
 #include "bq76952_Init.h"
 
 // 三元锂和磷酸铁锂区别看标称电压,三元锂:3.6V或3.7V
@@ -74,6 +75,38 @@ unsigned char can_buf5[8] = {0xAA, 0x05};
 unsigned char can_buf6[8] = {0xAA, 0x06};
 unsigned char can_buf7[8] = {0xAA, 0x07};
 
+typedef struct {
+  uint16_t address;
+  uint16_t value;
+  uint8_t length;
+} BQ769x2_InitSetting;
+
+static const BQ769x2_InitSetting init_settings[] = {
+    {PowerConfig, 0x2D80, 2},           // 深度睡眠时保持 LDO 工作
+    {REG0Config, 0x01, 1},              // 启用 REG0 预稳压器
+    {REG12Config, 0x0D, 1},             // REG1 输出 3.3 V
+
+    {DFETOFFPinConfig, 0x42, 1},        // DFETOFF 同时控制充放电 MOS
+    {ALERTPinConfig, 0x2A, 1},          // ALERT 高电平有效
+    {TS1Config, 0x07, 1},               // 电芯温度
+    {TS3Config, 0x0F, 1},               // MOS 温度
+    {HDQPinConfig, 0x00, 1},            // 未接热敏电阻
+
+    {VCellMode, 0x0007, 2},             // 仅启用 VC1～VC3 通道保护
+    {EnabledProtectionsA, 0xBC, 1},     // SCD、OCD1、OCC、COV、CUV
+    {EnabledProtectionsB, 0xF7, 1},     // 温度保护
+    {DefaultAlarmMask, 0xF882, 2},      // 启用 FullScan 和 ADScan 告警
+    {BalancingConfiguration, 0x03, 1},  // 充电或静置时自动均衡
+
+    {CUVThreshold, 0x31, 1},            // 欠压约 2479 mV
+    {COVThreshold, 0x55, 1},            // 过压约 4301 mV
+    {OCCThreshold, 0x05, 1},            // 充电过流 10 mV
+    {OCD1Threshold, 0x0A, 1},           // 放电过流 20 mV
+    {SCDThreshold, 0x05, 1},            // 短路 100 mV
+    {SCDDelay, 0x03, 1},                // 短路延时 30 us
+    {SCDLLatchLimit, 0x01, 1},          // 短路锁存次数
+    {MfgStatusInit, 0x0001, 1},         // FET_EN = 1
+};
 // Calculates the checksum when writing to a RAM register. The checksum is the
 // inverse of the sum of the bytes.
 unsigned char Checksum(unsigned char *ptr, unsigned char len) {
@@ -225,139 +258,19 @@ void BQ769x2_CloseCHG(void) // 关闭充电MOS管（置位CHG_OFF）
 {
   BQ769x2_SetFETState(s_FET_off_mask | 0x04);
 }
-void BQ769x2_Init() {
-  // Configures all parameters in device RAM
 
-  // Enter CONFIGUPDATE mode (Subcommand 0x0090) - It is required to be in
-  // CONFIG_UPDATE mode to program the device RAM settings See TRM for full
-  // description of CONFIG_UPDATE mode
+void BQ769x2_Init(void) {
   CommandSubcommands(SET_CFGUPDATE);
-  Delay_ms(100);
+  Delay_ms(100U);
 
-  // After entering CONFIG_UPDATE mode, RAM registers can be programmed. When
-  // programming RAM, checksum and length must also be programmed for the change
-  // to take effect. All of the RAM registers are described in detail in the
-  // BQ769x2 TRM. An easier way to find the descriptions is in the BQStudio Data
-  // Memory screen. When you move the mouse over the register name, a full
-  // description of the register and the bits will pop up on the screen.
+  // SetRegister 在发送数据和提交校验后各等待 2 ms。
+  for (size_t i = 0; i < sizeof(init_settings) / sizeof(init_settings[0]); ++i) {
+    const BQ769x2_InitSetting *setting = &init_settings[i];
+    BQ769x2_SetRegister(setting->address, setting->value, setting->length);
+  }
 
-  // 'Power Config' - 0x9234 = 0x2D80
-  // Setting the DSLP_LDO bit allows the LDOs to remain active when the device
-  // goes into Deep Sleep mode Set wake speed bits to 00 for best performance
-  BQ769x2_SetRegister(PowerConfig, 0x2D80, 2);
-  Delay_ms(100);
-
-  // 'REG0 Config' - set REG0_EN bit to enable pre-regulator
-  BQ769x2_SetRegister(REG0Config, 0x01, 1);
-  Delay_ms(100);
-
-  // 'REG12 Config' - Enable REG1 with 3.3V output (0x0D for 3.3V, 0x0F for 5V)
-  BQ769x2_SetRegister(REG12Config, 0x0D, 1);
-  Delay_ms(100);
-
-  // Set DFETOFF pin to control BOTH CHG and DSG FET - 0x92FB = 0x42 (set to
-  // 0x00 to disable)
-  BQ769x2_SetRegister(DFETOFFPinConfig, 0x42, 1);
-  Delay_ms(100);
-
-  // Set up ALERT Pin - 0x92FC = 0x2A
-  // This configures the ALERT pin to drive high (REG1 voltage) when enabled.
-  // The ALERT pin can be used as an interrupt to the MCU when a protection has
-  // triggered or new measurements are available
-  BQ769x2_SetRegister(ALERTPinConfig, 0x2A, 1);
-  Delay_ms(100);
-
-  // Set TS1 to measure Cell Temperature - 0x92FD = 0x07
-  BQ769x2_SetRegister(TS1Config, 0x07, 1);
-  Delay_ms(100);
-
-  // Set TS3 to measure FET Temperature - 0x92FF = 0x0F
-  BQ769x2_SetRegister(TS3Config, 0x0F, 1);
-  Delay_ms(100);
-
-  // Set HDQ to measure Cell Temperature - 0x9300 = 0x07
-  BQ769x2_SetRegister(
-      HDQPinConfig, 0x00,
-      1); // No thermistor installed on EVM HDQ pin, so set to 0x00
-  Delay_ms(100);
-
-  // 'VCell Mode' - 0x9304; each bit enables that cell input for protection.
-  // 0x0000 = all 16 cells enabled. For a 3-cell pack only cells 1..3 may be
-  // enabled, otherwise the unused inputs (4..16) trip CUV/COV and the FETs are
-  // held off.
-  BQ769x2_SetRegister(VCellMode, 0x0007, 2);
-  Delay_ms(100);
-
-  // Enable protections in 'Enabled Protections A' 0x9261 = 0xBC
-  // Enables SCD (short-circuit), OCD1 (over-current in discharge), OCC
-  // (over-current in charge), COV (over-voltage), CUV (under-voltage)
-  BQ769x2_SetRegister(EnabledProtectionsA, 0xBC, 1);
-  Delay_ms(100);
-
-  // Enable all protections in 'Enabled Protections B' 0x9262 = 0xF7
-  // Enables OTF (over-temperature FET), OTINT (internal over-temperature), OTD
-  // (over-temperature in discharge), OTC (over-temperature in charge), UTINT
-  // (internal under-temperature), UTD (under-temperature in discharge), UTC
-  // (under-temperature in charge)
-  BQ769x2_SetRegister(EnabledProtectionsB, 0xF7, 1);
-  Delay_ms(100);
-
-  // 'Default Alarm Mask' - 0x..82 Enables the FullScan and ADScan bits, default
-  // value = 0xF800
-  BQ769x2_SetRegister(DefaultAlarmMask, 0xF882, 2);
-  Delay_ms(100);
-
-  // Set up Cell Balancing Configuration - 0x9335 = 0x03   -  Automated
-  // balancing while in Relax or Charge modes Also see "Cell Balancing with
-  // BQ769x2 Battery Monitors" document on ti.com
-  BQ769x2_SetRegister(BalancingConfiguration, 0x03, 1);
-  Delay_ms(100);
-
-  // Set up CUV (under-voltage) Threshold - 0x9275 = 0x31 (2479 mV)
-  // CUV Threshold is this value multiplied by 50.6mV
-  BQ769x2_SetRegister(CUVThreshold, 0x31, 1);
-  Delay_ms(100);
-
-  // Set up COV (over-voltage) Threshold - 0x9278 = 0x55 (4301 mV)
-  // COV Threshold is this value multiplied by 50.6mV
-  BQ769x2_SetRegister(COVThreshold, 0x55, 1);
-  Delay_ms(100);
-
-  // Set up OCC (over-current in charge) Threshold - 0x9280 = 0x05 (10 mV = 10A
-  // across 1mOhm sense resistor) Units in 2mV
-  BQ769x2_SetRegister(OCCThreshold, 0x05, 1);
-  Delay_ms(100);
-
-  // Set up OCD1 Threshold - 0x9282 = 0x0A (20 mV = 20A across 1mOhm sense
-  // resistor) units of 2mV
-  BQ769x2_SetRegister(OCD1Threshold, 0x0A, 1);
-  Delay_ms(100);
-
-  // Set up SCD Threshold - 0x9286 = 0x05 (100 mV = 100A across 1mOhm sense
-  // resistor)  0x05=100mV
-  BQ769x2_SetRegister(SCDThreshold, 0x05, 1);
-  Delay_ms(100);
-
-  // Set up SCD Delay - 0x9287 = 0x03 (30 us) Enabled with a delay of (value -
-  // 1) * 15 µs; min value of 1
-  BQ769x2_SetRegister(SCDDelay, 0x03, 1);
-  Delay_ms(100);
-
-  // Set up SCDL Latch Limit to 1 to set SCD recovery only with load removal
-  // 0x9295 = 0x01 If this is not set, then SCD will recover based on time (SCD
-  // Recovery Time parameter).
-  BQ769x2_SetRegister(SCDLLatchLimit, 0x01, 1);
-  Delay_ms(100);
-
-  // 'Mfg Status Init' - 0x9343 = 0x0001
-  // bit0(FET_EN)=1：每次 RESET 后 FET
-  // 直接进入正常控制，避免FET测试模式(MOS关闭)
-  BQ769x2_SetRegister(MfgStatusInit, 0x0001, 1);
-  Delay_ms(100);
-
-  // Exit CONFIGUPDATE mode  - Subcommand 0x0092
   CommandSubcommands(EXIT_CFGUPDATE);
-  Delay_ms(100);
+  Delay_ms(100U);
 }
 
 // 读取 FET_EN 的函数
