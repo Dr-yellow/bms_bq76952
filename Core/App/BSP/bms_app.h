@@ -7,6 +7,7 @@
 #include "gpio.h"   
 #include "delay.h"
 #include "bq76952_Init.h"
+#include "bms_data.h"
 
 
 void bms_app_init(void);

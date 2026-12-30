@@ -57,6 +57,10 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
         Core/App/Drivers/bq76952_Init.h
         Core/App/Drivers/bq76952.c
         Core/App/Drivers/bq76952.h
+        Core/App/BSP/bms_data.c
+        Core/App/BSP/bms_data.h
+        Core/App/BSP/bms_utlis.c
+        Core/App/BSP/bms_utlis.h
 )
 
 # Add include paths

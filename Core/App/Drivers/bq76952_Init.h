@@ -13,6 +13,7 @@
 #include "bq76952.h"
 #include "Com_debug.h"
 #include "delay.h"
+#include "bms_utlis.h"
 
 // Data	Memory	registers	Name in TRM
 #define Cell1Gain 0x9180    // Calibration:Voltage:Cell 1 Gain
@@ -460,7 +461,7 @@
 #define SWAP_TO_HDQ 0x7C40
 
 void BQ769x2_Init(void);
-uint8_t BQ769x2_GetFET_EN(void);
+// uint8_t BQ769x2_GetFET_EN(void);
 // void BQ769x2_VoltageDiagnostics(void);
 // bool BQ769x2_EnableFETs(void);
 

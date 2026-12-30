@@ -1,5 +1,5 @@
-#include <stddef.h>
 #include "bq76952_Init.h"
+#include <stddef.h>
 
 // 三元锂和磷酸铁锂区别看标称电压,三元锂:3.6V或3.7V
 // 磷酸铁锂 : 3.2V
@@ -13,67 +13,6 @@
 // BQ芯片可配置欠压保护阈值,范围1.58~3.1V
 // static const uint16_t UVPThreshold = 2900;
 // */
-#define DEV_ADDR                                                               \
-  0x10 // BQ769x2 address is 0x10 including R/W bit or 0x8 as 7-bit address
-
-uint8_t RX_data[2] = {
-    0x00, 0x00}; // used in several functions to store data read from BQ769x2
-uint8_t RX_32Byte[32] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-                         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-                         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-                         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
-// used in Subcommands read function
-// Global Variables for cell voltages, temperatures, Stack voltage, PACK Pin
-// voltage, LD Pin voltage, CC2 current
-uint16_t CellVoltage[16] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-                            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
-uint16_t Stack_Voltage = 0x00;
-uint16_t Pack_Voltage = 0x00;
-uint16_t LD_Voltage = 0x00;
-uint16_t Pack_Current = 0x00;
-
-uint8_t value_SafetyStatusA; // Safety Status Register A
-uint8_t value_SafetyStatusB; // Safety Status Register B
-uint8_t value_SafetyStatusC; // Safety Status Register C
-uint8_t value_PFStatusA;     // Permanent Fail Status Register A
-uint8_t value_PFStatusB;     // Permanent Fail Status Register B
-uint8_t value_PFStatusC;     // Permanent Fail Status Register C
-uint8_t FET_Status;      // FET Status register contents  - Shows states of FETs
-uint16_t CB_ActiveCells; // Cell Balancing Active Cells
-
-uint8_t UV_Fault = 0;             // under-voltage fault state
-uint8_t OV_Fault = 0;             // over-voltage fault state
-uint8_t SCD_Fault = 0;            // short-circuit fault state
-uint8_t OCD_Fault = 0;            // over-current fault state
-uint8_t ProtectionsTriggered = 0; // Set to 1 if any protection triggers
-
-uint8_t LD_ON = 0; // Load Detect status bit
-uint8_t DSG = 0;   // discharge FET state
-uint8_t CHG = 0;   // charge FET state
-uint8_t PCHG = 0;  // pre-charge FET state
-uint8_t PDSG = 0;  // pre-discharge FET state
-
-uint16_t AlarmBits = 0x00;
-float Temperature[3] = {0, 0, 0};
-
-uint32_t AccumulatedCharge_Int;  // in BQ769x2_READPASSQ func
-uint32_t AccumulatedCharge_Frac; // in BQ769x2_READPASSQ func
-uint32_t AccumulatedCharge_Time; // in BQ769x2_READPASSQ func
-
-int Batteryval[50] = {0};
-unsigned char shang[500] = {0xAA, 0x01};
-unsigned char shang1[50] = {0xAA, 0x02};
-unsigned char shang2[50] = {0xAA, 0x03};
-unsigned char shang3[50] = {0xAA, 0x04};
-unsigned char shang4[50] = {0x55, 0x58}; // MOS状态数据包头
-
-unsigned char can_buf1[8] = {0xAA, 0x01};
-unsigned char can_buf2[8] = {0xAA, 0x02};
-unsigned char can_buf3[8] = {0xAA, 0x03};
-unsigned char can_buf4[8] = {0xAA, 0x04};
-unsigned char can_buf5[8] = {0xAA, 0x05};
-unsigned char can_buf6[8] = {0xAA, 0x06};
-unsigned char can_buf7[8] = {0xAA, 0x07};
 
 typedef struct {
   uint16_t address;
@@ -82,44 +21,32 @@ typedef struct {
 } BQ769x2_InitSetting;
 
 static const BQ769x2_InitSetting init_settings[] = {
-    {PowerConfig, 0x2D80, 2},           // 深度睡眠时保持 LDO 工作
-    {REG0Config, 0x01, 1},              // 启用 REG0 预稳压器
-    {REG12Config, 0x0D, 1},             // REG1 输出 3.3 V
+    {PowerConfig, 0x2D80, 2}, // 深度睡眠时保持 LDO 工作
+    {REG0Config, 0x01, 1},    // 启用 REG0 预稳压器
+    {REG12Config, 0x0D, 1},   // REG1 输出 3.3 V
 
-    {DFETOFFPinConfig, 0x42, 1},        // DFETOFF 同时控制充放电 MOS
-    {ALERTPinConfig, 0x2A, 1},          // ALERT 高电平有效
-    {TS1Config, 0x07, 1},               // 电芯温度
-    {TS3Config, 0x0F, 1},               // MOS 温度
-    {HDQPinConfig, 0x00, 1},            // 未接热敏电阻
+    {DFETOFFPinConfig, 0x42, 1}, // DFETOFF 同时控制充放电 MOS
+    {ALERTPinConfig, 0x2A, 1},   // ALERT 高电平有效
+    {TS1Config, 0x07, 1},        // 电芯温度
+    {TS3Config, 0x0F, 1},        // MOS 温度
+    {HDQPinConfig, 0x00, 1},     // 未接热敏电阻
 
-    {VCellMode, 0x0007, 2},             // 仅启用 VC1～VC3 通道保护
-    {EnabledProtectionsA, 0xBC, 1},     // SCD、OCD1、OCC、COV、CUV
-    {EnabledProtectionsB, 0xF7, 1},     // 温度保护
-    {DefaultAlarmMask, 0xF882, 2},      // 启用 FullScan 和 ADScan 告警
-    {BalancingConfiguration, 0x03, 1},  // 充电或静置时自动均衡
+    {VCellMode, 0x0007, 2},            // 仅启用 VC1～VC3 通道保护
+    {EnabledProtectionsA, 0xBC, 1},    // SCD、OCD1、OCC、COV、CUV
+    {EnabledProtectionsB, 0xF7, 1},    // 温度保护
+    {DefaultAlarmMask, 0xF882, 2},     // 启用 FullScan 和 ADScan 告警
+    {BalancingConfiguration, 0x03, 1}, // 充电或静置时自动均衡
 
-    {CUVThreshold, 0x31, 1},            // 欠压约 2479 mV
-    {COVThreshold, 0x55, 1},            // 过压约 4301 mV
-    {OCCThreshold, 0x05, 1},            // 充电过流 10 mV
-    {OCD1Threshold, 0x0A, 1},           // 放电过流 20 mV
-    {SCDThreshold, 0x05, 1},            // 短路 100 mV
-    {SCDDelay, 0x03, 1},                // 短路延时 30 us
-    {SCDLLatchLimit, 0x01, 1},          // 短路锁存次数
-    {MfgStatusInit, 0x0001, 1},         // FET_EN = 1
+    {CUVThreshold, 0x31, 1},    // 欠压约 2479 mV
+    {COVThreshold, 0x55, 1},    // 过压约 4301 mV
+    {OCCThreshold, 0x05, 1},    // 充电过流 10 mV
+    {OCD1Threshold, 0x0A, 1},   // 放电过流 20 mV
+    {SCDThreshold, 0x05, 1},    // 短路 100 mV
+    {SCDDelay, 0x03, 1},        // 短路延时 30 us
+    {SCDLLatchLimit, 0x01, 1},  // 短路锁存次数
+    {MfgStatusInit, 0x0001, 1}, // FET_EN = 1
 };
-// Calculates the checksum when writing to a RAM register. The checksum is the
-// inverse of the sum of the bytes.
-unsigned char Checksum(unsigned char *ptr, unsigned char len) {
-  unsigned char i;
-  unsigned char checksum = 0;
 
-  for (i = 0; i < len; i++)
-    checksum += ptr[i];
-
-  checksum = 0xff & ~checksum;
-
-  return (checksum);
-}
 // 通过FET_CONTROL子命令(0x0097)单独控制充放电MOS管
 // FET_STATUS (0x7F)：bit0=CHG, bit1=PCHG, bit2=DSG,
 // bit3=PDSG（1=打开,0=关闭）——只读 FET_CONTROL(0x0097)
@@ -170,13 +97,7 @@ void Subcommands(uint16_t command, uint16_t data, uint8_t type)
   TX_Reg[0] = command & 0xff;
   TX_Reg[1] = (command >> 8) & 0xff;
 
-  if (type == R) { // read
-    IIC1_write_n_bytes(0x3E, TX_Reg, 2);
-    Delay_us(2000);
-    // I2C_ReadReg(0x40, RX_32Byte, 32); // RX_32Byte is a global variable
-    I2C1_ReadByte(RX_32Byte, 32, 0x40,
-                  DEV_ADDR); // RX_32Byte is a global variable
-  } else if (type == W) {
+  if (type == W) {
     // FET_Control, REG12_Control
     TX_Reg[2] = data & 0xff;
     IIC1_write_n_bytes(0x3E, TX_Reg, 3);
@@ -264,7 +185,8 @@ void BQ769x2_Init(void) {
   Delay_ms(100U);
 
   // SetRegister 在发送数据和提交校验后各等待 2 ms。
-  for (size_t i = 0; i < sizeof(init_settings) / sizeof(init_settings[0]); ++i) {
+  for (size_t i = 0; i < sizeof(init_settings) / sizeof(init_settings[0]);
+       ++i) {
     const BQ769x2_InitSetting *setting = &init_settings[i];
     BQ769x2_SetRegister(setting->address, setting->value, setting->length);
   }
@@ -274,12 +196,12 @@ void BQ769x2_Init(void) {
 }
 
 // 读取 FET_EN 的函数
-uint8_t BQ769x2_GetFET_EN(void) {
-  uint16_t status;
+// uint8_t BQ769x2_GetFET_EN(void) {
+//   uint16_t status;
 
-  Subcommands(MANUFACTURINGSTATUS, 0x00, R);
+//   Subcommands(MANUFACTURINGSTATUS, 0x00, R);
 
-  status = ((uint16_t)RX_32Byte[1] << 8) | RX_32Byte[0];
+//   status = ((uint16_t)RX_32Byte[1] << 8) | RX_32Byte[0];
 
-  return (status >> 4) & 0x01;
-}
+//   return (status >> 4) & 0x01;
+// }

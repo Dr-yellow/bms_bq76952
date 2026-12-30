@@ -54,7 +54,7 @@ void bms_app_init(void) {
   // 4. 再次确认 FET 控制模式
   if (BQ769x2_GetFET_EN() == 1) {
     // 解除充放电 MOS 的主机关断限制
-    BQ769x2_OpenDSG();
+    // BQ769x2_OpenDSG();
     BQ769x2_OpenCHG();
 
     debug_printf("FET Enable OK\r\n");
@@ -67,4 +67,5 @@ void bms_app_init(void) {
   // 5. 禁止睡眠
   CommandSubcommands(SLEEP_DISABLE);
   Delay_ms(10);
+
 }
