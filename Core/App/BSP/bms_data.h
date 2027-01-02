@@ -8,6 +8,7 @@
 #include "bq76952_i2c.h"
 #include "delay.h"
 #include "bms_utlis.h"
+#include "gpio.h"
 
 
 #define R 0  // Read; Used in DirectCommands and Subcommands functions
@@ -33,11 +34,7 @@
 #define TS3Temperature 0x74
 #define FETStatus 0x7F
 
-// Subcommands
-#define MANUFACTURINGSTATUS 0x0057
-
 void BQ76952_GETDATA(void);
-uint8_t BQ769x2_GetFET_EN(void);
 
 
 #endif // __BMS_DATA_H__

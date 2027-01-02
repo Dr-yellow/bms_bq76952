@@ -1,4 +1,5 @@
 #include "bms_data.h"
+#include "bq76952_Init.h"
 
 #define DEV_ADDR                                                               \
   0x10 // BQ769x2 address is 0x10 including R/W bit or 0x8 as 7-bit address
@@ -23,10 +24,10 @@ uint8_t value_SafetyStatusC;      // Safety Status Register C
 uint16_t CellVoltage[16] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
                             0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
 
-unsigned char shang1[50] = {0xAA, 0x02};
-unsigned char shang2[50] = {0xAA, 0x03};
-unsigned char shang3[50] = {0xAA, 0x04};
-unsigned char shang4[50] = {0x55, 0x58}; // MOS状态数据包头
+unsigned char shang1[50] = {0xAA, 0x02};//电池电压数据
+unsigned char shang2[50] = {0xAA, 0x03};//总电压/SOC/电流
+unsigned char shang3[50] = {0xAA, 0x04};//温度
+unsigned char shang4[50] = {0x55, 0x58}; // MOS状态数据包头 USART1_Printf() 发送，包含电压/温度/MOS/SOC/电流综合信息
 
 unsigned char can_buf4[8] = {0xAA, 0x04};
 
@@ -42,11 +43,6 @@ uint8_t PDSG = 0;  // pre-discharge FET state
 
 uint8_t RX_data[2] = {
     0x00, 0x00}; // used in several functions to store data read from BQ769x2
-
-uint8_t RX_32Byte[32] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-                         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-                         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-                         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
 
 static uint8_t read_failed;
 
@@ -71,16 +67,7 @@ static void DirectCommands(uint8_t command, uint16_t data, uint8_t type) {
                  (unsigned)command, (int)error, (int)stage);
   }
 }
-// 读取 FET_EN 的函数
-uint8_t BQ769x2_GetFET_EN(void) {
-  uint16_t status;
 
-  DirectCommands(MANUFACTURINGSTATUS, 0x00, R);
-
-  status = ((uint16_t)RX_32Byte[1] << 8) | RX_32Byte[0];
-
-  return (status >> 4) & 0x01;
-}
 uint16_t BQ769x2_ReadAlarmStatus() {
   // Read this register to find out why the ALERT pin was asserted
   DirectCommands(AlarmStatus, 0x00, R);
@@ -147,11 +134,8 @@ void BQ769x2_ReadSafetyStatus() {
   value_SafetyStatusB = (RX_data[1] * 256 + RX_data[0]);
   DirectCommands(SafetyStatusC, 0x00, R);
   value_SafetyStatusC = (RX_data[1] * 256 + RX_data[0]);
-  if ((value_SafetyStatusA + value_SafetyStatusB + value_SafetyStatusC) > 1) {
-    ProtectionsTriggered = 1;
-  } else {
-    ProtectionsTriggered = 0;
-  }
+  ProtectionsTriggered = (value_SafetyStatusA | value_SafetyStatusB |
+                          value_SafetyStatusC) != 0;
 }
 // Reads all cell voltages, Stack voltage, PACK pin voltage, and LD pin voltage
 void BQ769x2_ReadAllVoltages() {
@@ -230,6 +214,64 @@ void BQ769x2_ReadAllVoltages() {
   shang3[2] = (char)((int)Temperature[0]);
 }
 
+#if DEBUG_LOG_ENABLE
+// 单独读取诊断数据，不让诊断读失败影响采样或清除保护告警。
+static void LogChargeDiagnostics(void) {
+  uint16_t battery, pack, vc16;
+  uint8_t a, b, c, fet;
+  if (BQ76952_ReadWord(BatteryStatus, &battery) != BQ_STATUS_OK ||
+      BQ76952_ReadWord(PACKPinVoltage, &pack) != BQ_STATUS_OK ||
+      BQ76952_ReadWord(Cell16Voltage, &vc16) != BQ_STATUS_OK ||
+      I2C1_ReadByte(&fet, 1, FETStatus, DEV_ADDR) != ENABLE ||
+      I2C1_ReadByte(&a, 1, SafetyStatusA, DEV_ADDR) != ENABLE ||
+      I2C1_ReadByte(&b, 1, SafetyStatusB, DEV_ADDR) != ENABLE ||
+      I2C1_ReadByte(&c, 1, SafetyStatusC, DEV_ADDR) != ENABLE) {
+    debug_printf("[CHG] diagnostic read failed\r\n");
+    return;
+  }
+  debug_printf("[CHG] Battery=0x%04X FET=0x%02X CHG=%u Safety=%02X/%02X/%02X "
+               "FETOFF_PB3=%d PACK=%d mV VC16=%d mV\r\n",
+               (unsigned)battery, (unsigned)fet, fet & 1U,
+               (unsigned)a, (unsigned)b, (unsigned)c,
+               (int)HAL_GPIO_ReadPin(GPIOB_PORT, FETOFF),
+               (int16_t)pack * 10, (int16_t)vc16);
+}
+
+// 从实际组包结果解码，便于和串口中的原始字节逐项核对。
+static uint16_t Shang4Word(unsigned offset) {
+  return ((uint16_t)shang4[offset] << 8) | shang4[offset + 1];
+}
+
+static void LogShang4(void) {
+  const int ts1 = (int16_t)Shang4Word(8);
+  const int ts3 = (int16_t)Shang4Word(10);
+  const int current = (int16_t)Shang4Word(15);
+  const unsigned flags = shang4[12];
+  const int t1 = ts1 < 0 ? -ts1 : ts1;
+  const int t3 = ts3 < 0 ? -ts3 : ts3;
+
+  debug_printf("Cell1=%d mV Cell2=%d mV Cell3=%d mV Total=%d mV\r\n",
+               Shang4Word(2), Shang4Word(4), Shang4Word(6), Shang4Word(13));
+  debug_printf("TS1=%s%d.%d C TS3=%s%d.%d C Current=%d mA SOC=%d%%\r\n",
+               ts1 < 0 ? "-" : "", t1 / 10, t1 % 10,
+               ts3 < 0 ? "-" : "", t3 / 10, t3 % 10, current, shang4[17]);
+  debug_printf("MOS=0x%02X CHG=%u PCHG=%u DSG=%u PDSG=%u Charging=%u Discharging=%u\r\n",
+               flags, flags & 1U, (flags >> 1) & 1U, (flags >> 2) & 1U,
+               (flags >> 3) & 1U, (flags >> 4) & 1U, (flags >> 5) & 1U);
+
+//   enum { FRAME_LEN = 18 };
+//   static const char hex[] = "0123456789ABCDEF";
+//   char raw[FRAME_LEN * 3];
+//   for (unsigned i = 0; i < FRAME_LEN; ++i) {
+//     raw[3 * i] = hex[shang4[i] >> 4];
+//     raw[3 * i + 1] = hex[shang4[i] & 0x0F];
+//     raw[3 * i + 2] = ' ';
+//   }
+//   raw[sizeof(raw) - 1] = '\0';
+//   debug_printf("shang4: %s\r\n", raw);
+}
+#endif
+
 void BQ76952_GETDATA(void) {
   //   char NEW[50] = {0};
   read_failed = 0;
@@ -241,11 +283,11 @@ void BQ76952_GETDATA(void) {
                           // new measurements are available
     BQ769x2_ReadAllVoltages();
 
-    Pack_Current = BQ769x2_ReadCurrent();
-    if (((0 < Pack_Current) && (Pack_Current <= 30)) ||
-        ((65500 < Pack_Current) && (Pack_Current <= 65535))) {
-      Pack_Current = 0;
-    }
+    // CC2 是有符号数；保留原组包的零点死区，同时输出未过滤的读数。
+    const int16_t raw_current = (int16_t)BQ769x2_ReadCurrent();
+    const int16_t current = (raw_current >= -35 && raw_current <= 30)
+                                ? 0 : raw_current;
+    Pack_Current = (uint16_t)current;
 
     Temperature[0] = BQ769x2_ReadTemperature(TS1Temperature);
     shang3[2] = Temperature[0];
@@ -280,8 +322,8 @@ void BQ76952_GETDATA(void) {
     // MOS状态字节：bit0=CHG, bit1=PCHG, bit2=DSG, bit3=PDSG, bit4=充电中,
     // bit5=放电中
     shang4[12] = (CHG << 0) | (PCHG << 1) | (DSG << 2) | (PDSG << 3) |
-                 ((Pack_Current > 0) ? (1 << 4) : 0) |
-                 ((Pack_Current > 0x8000) ? (1 << 5) : 0);
+                 ((current > 0) ? (1 << 4) : 0) |
+                 ((current < 0) ? (1 << 5) : 0);
     // 总电压 = CellVoltage[3] (3节之和)
     shang4[13] = (char)(CellVoltage[3] >> 8);
     shang4[14] = (char)(CellVoltage[3] & 0x00FF);
@@ -307,48 +349,20 @@ void BQ76952_GETDATA(void) {
     DirectCommands(
         AlarmStatus, AlarmBits & 0x0082,
         W); // Clear both FULLSCAN and ADSCAN bits (matches TI reference)
+    debug_printf("[CHG] CC2_raw=%d mA Stack=%d mV\r\n", raw_current, Stack_Voltage);
   } else {
     debug_printf("No new scan\r\n");
     goto check_safety;
   }
+#if DEBUG_LOG_ENABLE
+  LogShang4();
+#endif
+  LEDXToggle(5);
 
-  //   USART2_Printf(shang1, 20, ASCII_CODE);
-  //   Delay_ms(100);
-  //   USART2_Printf(shang2, 20, ASCII_CODE);
-  //   Delay_ms(100);
-  //   USART2_Printf(shang3, 3, ASCII_CODE);
-
-  // 通过串口1发送shang4包：包头0x55 0x58 + 3节电压 + 2路温度 + MOS状态 + 总电压
-  // + 电流 + SOC（共18字节）
-  //   USART1_Printf(shang4, 18, ASCII_CODE);
-
-  // Can_Send_Msg(can_buf1,8,0x0001);
-  // 	Delay_ms(2);
-  // 	Can_Send_Msg(can_buf2,8,0x0002);
-  // 	Delay_ms(2);
-  // 	Can_Send_Msg(can_buf3,8,0x0003);
-  // 	Delay_ms(2);
-  // 	Can_Send_Msg(can_buf4,8,0x0004);
-  // 	Delay_ms(2);
-  // 	Can_Send_Msg(can_buf5,8,0x0005);
-  // 	Delay_ms(2);
-  // 	Can_Send_Msg(can_buf6,8,0x0006);
-  // 	Delay_ms(2);
-  // 	Can_Send_Msg(can_buf7,8,0x0007);
-  //   Delay_ms(2);
-
-  // 	UartSend("CLR(61);\r\n");
-  //   Delay_ms(200);
-  // 	UartSend("CLR(61);\r\n");
-  //   Delay_ms(200);
-  //   UartSend("DIR(1);\r\n");
-
-  debug_printf("num_1:%dmv\r\n", CellVoltage[0]);
-  debug_printf("num_2:%dmv\r\n", CellVoltage[1]);
-  debug_printf("num_3:%dmv\r\n", CellVoltage[2]);
-  debug_printf("num_all:%dmv\r\n", CellVoltage[3]);
-  debug_printf("temp:%d°C\r\n", (int)Temperature[0]);
 check_safety:
+#if DEBUG_LOG_ENABLE
+  LogChargeDiagnostics();
+#endif
   //		if (AlarmBits & 0xC000) {  // If Safety Status bits are showing
   // in AlarmStatus register
   if (AlarmBits & 0xC000) {

@@ -460,8 +460,8 @@
 #define SWAP_TO_SPI 0x7C35
 #define SWAP_TO_HDQ 0x7C40
 
-void BQ769x2_Init(void);
-// uint8_t BQ769x2_GetFET_EN(void);
+bool BQ769x2_Init(void);
+bool BQ769x2_EnableNormalFETControl(void);
 // void BQ769x2_VoltageDiagnostics(void);
 // bool BQ769x2_EnableFETs(void);
 
@@ -473,7 +473,7 @@ bool CommandSubcommands(uint16_t command);
 // uint16_t BQ769x2_ReadAlarmStatus();
 void BQ769x2_OpenDSG(void);
 void BQ769x2_CloseDSG(void);
-void BQ769x2_OpenCHG(void);
+bool BQ769x2_OpenCHG(void);
 void BQ769x2_CloseCHG(void);
 // bool BQ769x2_PrintStatus(void);
 // void BQ76952_GETDATA(void);

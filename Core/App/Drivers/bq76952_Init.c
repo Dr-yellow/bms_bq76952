@@ -31,11 +31,19 @@ static const BQ769x2_InitSetting init_settings[] = {
     {TS3Config, 0x0F, 1},        // MOS 温度
     {HDQPinConfig, 0x00, 1},     // 未接热敏电阻
 
-    {VCellMode, 0x0007, 2},            // 仅启用 VC1～VC3 通道保护
-    {EnabledProtectionsA, 0xBC, 1},    // SCD、OCD1、OCC、COV、CUV
-    {EnabledProtectionsB, 0xF7, 1},    // 温度保护
-    {DefaultAlarmMask, 0xF882, 2},     // 启用 FullScan 和 ADScan 告警
-    {BalancingConfiguration, 0x03, 1}, // 充电或静置时自动均衡
+    {VCellMode, 0x0007, 2},         // 仅启用 VC1～VC3 通道保护
+    {EnabledProtectionsA, 0xBC, 1}, // SCD、OCD1、OCC、COV、CUV
+    {EnabledProtectionsB, 0xF7, 1}, // 温度保护
+    {DefaultAlarmMask, 0xF882, 2},  // 启用 FullScan 和 ADScan 告警
+
+    /**
+  * @brief 充电或静置时自动均衡 配置值
+  * @retval 0x00	禁止自动均衡
+     0x01	允许充电时均衡
+     0x02	允许静置时均衡
+     0x03	允许充电及静置时均衡
+  */
+    {BalancingConfiguration, 0x01, 1},
 
     {CUVThreshold, 0x31, 1},    // 欠压约 2479 mV
     {COVThreshold, 0x55, 1},    // 过压约 4301 mV
@@ -44,7 +52,8 @@ static const BQ769x2_InitSetting init_settings[] = {
     {SCDThreshold, 0x05, 1},    // 短路 100 mV
     {SCDDelay, 0x03, 1},        // 短路延时 30 us
     {SCDLLatchLimit, 0x01, 1},  // 短路锁存次数
-    {MfgStatusInit, 0x0001, 1}, // FET_EN = 1
+    // 不覆盖 Mfg Status Init（H2）；保留器件的 PF_EN 等设置。
+    // 退出配置模式后读回实际 FET_EN (bit4)，仅在需要时切换一次。
 };
 
 // 通过FET_CONTROL子命令(0x0097)单独控制充放电MOS管
@@ -59,19 +68,22 @@ static const BQ769x2_InitSetting init_settings[] = {
 //       每次整字节写入，避免该竞争。
 static uint8_t s_FET_off_mask = 0x00; // 0=不强制关闭任何FET（允许器件正常导通）
 
-static void BQ769x2_SetFETState(uint8_t off_mask) {
+static bool BQ769x2_SetFETState(uint8_t off_mask) {
   uint8_t TX_Reg[3];
   uint8_t TX_Buffer[2];
-  s_FET_off_mask = off_mask & 0x0F;
-  TX_Reg[0] = 0x97; // FET_CONTROL 子命令
-  TX_Reg[1] = 0x00;
-  TX_Reg[2] = s_FET_off_mask; // 整字节写入（写0=释放强制关闭）
-  IIC1_write_n_bytes(0x3E, TX_Reg, 3);
+  TX_Reg[0] = (uint8_t)FET_CONTROL;
+  TX_Reg[1] = (uint8_t)(FET_CONTROL >> 8);
+  TX_Reg[2] = off_mask & 0x0F;
+  if (IIC1_write_n_bytes(0x3E, TX_Reg, 3) != 0)
+    return false;
   Delay_us(1000);
   TX_Buffer[0] = Checksum(TX_Reg, 3);
   TX_Buffer[1] = 0x05; // 地址2字节+数据1字节+校验/长度2字节=5
-  IIC1_write_n_bytes(0x60, TX_Buffer, 2);
+  if (IIC1_write_n_bytes(0x60, TX_Buffer, 2) != 0)
+    return false;
   Delay_us(1000);
+  s_FET_off_mask = TX_Reg[2];
+  return true;
 }
 
 // 发送子命令 (子命令是 16 位,形参必须用 uint16_t,否则高字节被截断)。
@@ -82,6 +94,52 @@ bool CommandSubcommands(uint16_t command) {
   debug_printf("[SUB] cmd=0x%04X ret=%u\r\n", (unsigned)command, ret);
   Delay_ms(50U);
   return ret == 0U;
+}
+
+// 0x0057 是返回 H2 的子命令，不是地址 0x57 的直接命令。
+static bool ReadManufacturingStatus(uint16_t *status) {
+  uint8_t frame[4] = {(uint8_t)MANUFACTURINGSTATUS,
+                      (uint8_t)(MANUFACTURINGSTATUS >> 8)};
+  if (IIC1_write_n_bytes(0x3E, frame, 2) != 0)
+    return false;
+
+  for (unsigned i = 0; i < 10; ++i) {
+    uint16_t echo, trailer;
+    Delay_ms(1);
+    if (BQ76952_ReadWord(0x3E, &echo) != BQ_STATUS_OK)
+      return false;
+    if (echo != MANUFACTURINGSTATUS)
+      continue;
+    if (BQ76952_ReadWord(0x40, status) != BQ_STATUS_OK ||
+        BQ76952_ReadWord(0x60, &trailer) != BQ_STATUS_OK)
+      return false;
+    frame[2] = (uint8_t)*status;
+    frame[3] = (uint8_t)(*status >> 8);
+    // 0x60 为反码校验，0x61 为子命令、数据、校验和长度的总字节数。
+    if ((trailer >> 8) != 6 || (uint8_t)trailer != Checksum(frame, 4)) {
+      debug_printf("[CHG] invalid MFG checksum/length: 0x%04X\r\n",
+                   (unsigned)trailer);
+      return false;
+    }
+    debug_printf("[CHG] MFG=0x%04X FET_EN=%u\r\n", (unsigned)*status,
+                 (*status >> 4) & 1U);
+    return true;
+  }
+  debug_printf("[CHG] MFG response timeout\r\n");
+  return false;
+}
+
+bool BQ769x2_EnableNormalFETControl(void) {
+  const uint16_t fet_en = 1U << 4;
+  uint16_t status;
+  if (!ReadManufacturingStatus(&status))
+    return false;
+  if (status & fet_en)
+    return true;
+
+  // 0x0022 是翻转命令。即使 ACK 丢失也只回读，不重复发送。
+  CommandSubcommands(FET_ENABLE);
+  return ReadManufacturingStatus(&status) && (status & fet_en);
 }
 
 void Subcommands(uint16_t command, uint16_t data, uint8_t type)
@@ -119,47 +177,22 @@ void Subcommands(uint16_t command, uint16_t data, uint8_t type)
   }
 }
 
-void BQ769x2_SetRegister(uint16_t reg_addr, uint32_t reg_data,
-                         uint8_t datalen) {
-  uint8_t TX_Buffer[2] = {0x00, 0x00};
-  uint8_t TX_RegData[6] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
-
-  // TX_RegData in little endian format
-  TX_RegData[0] = reg_addr & 0xff;
-  TX_RegData[1] = (reg_addr >> 8) & 0xff;
-  TX_RegData[2] = reg_data & 0xff; // 1st byte of data
-
-  switch (datalen) {
-  case 1: // 1 byte datalength
-    IIC1_write_n_bytes(0x3E, TX_RegData, 3);
-    Delay_us(2000);
-    TX_Buffer[0] = Checksum(TX_RegData, 3);
-    TX_Buffer[1] = 0x05; // combined length of register address and data
-    IIC1_write_n_bytes(0x60, TX_Buffer, 2); // Write the checksum and length
-    Delay_us(2000);
-    break;
-  case 2: // 2 byte datalength
-    TX_RegData[3] = (reg_data >> 8) & 0xff;
-    IIC1_write_n_bytes(0x3E, TX_RegData, 4);
-    Delay_us(2000);
-    TX_Buffer[0] = Checksum(TX_RegData, 4);
-    TX_Buffer[1] = 0x06; // combined length of register address and data
-    IIC1_write_n_bytes(0x60, TX_Buffer, 2); // Write the checksum and length
-    Delay_us(2000);
-    break;
-  case 4: // 4 byte datalength, Only used for CCGain and Capacity Gain
-    TX_RegData[3] = (reg_data >> 8) & 0xff;
-    TX_RegData[4] = (reg_data >> 16) & 0xff;
-    TX_RegData[5] = (reg_data >> 24) & 0xff;
-    IIC1_write_n_bytes(0x3E, TX_RegData, 6);
-    Delay_us(2000);
-    TX_Buffer[0] = Checksum(TX_RegData, 6);
-    TX_Buffer[1] = 0x08; // combined length of register address and data
-    IIC1_write_n_bytes(0x60, TX_Buffer, 2); // Write the checksum and length
-    Delay_us(2000);
-    break;
-  }
+static bool WriteSetting(const BQ769x2_InitSetting *setting) {
+  uint8_t data[] = {(uint8_t)setting->address, (uint8_t)(setting->address >> 8),
+                    (uint8_t)setting->value, (uint8_t)(setting->value >> 8)};
+  if (setting->length != 1 && setting->length != 2)
+    return false;
+  const uint8_t len = 2 + setting->length;
+  const uint8_t commit[] = {Checksum(data, len), (uint8_t)(len + 2)};
+  if (IIC1_write_n_bytes(0x3E, data, len) != 0)
+    return false;
+  Delay_ms(2);
+  if (IIC1_write_n_bytes(0x60, commit, 2) != 0)
+    return false;
+  Delay_ms(2);
+  return true;
 }
+
 void BQ769x2_OpenDSG(void) // 打开放电MOS管（清除DSG_OFF）
 {
   BQ769x2_SetFETState(s_FET_off_mask & ~0x01);
@@ -170,9 +203,9 @@ void BQ769x2_CloseDSG(void) // 关闭放电MOS管（置位DSG_OFF）
   BQ769x2_SetFETState(s_FET_off_mask | 0x01);
 }
 
-void BQ769x2_OpenCHG(void) // 打开充电MOS管（清除CHG_OFF）
+bool BQ769x2_OpenCHG(void) // 仅解除主机关断；是否导通由芯片保护逻辑决定
 {
-  BQ769x2_SetFETState(s_FET_off_mask & ~0x04);
+  return BQ769x2_SetFETState(s_FET_off_mask & ~0x04);
 }
 
 void BQ769x2_CloseCHG(void) // 关闭充电MOS管（置位CHG_OFF）
@@ -180,28 +213,35 @@ void BQ769x2_CloseCHG(void) // 关闭充电MOS管（置位CHG_OFF）
   BQ769x2_SetFETState(s_FET_off_mask | 0x04);
 }
 
-void BQ769x2_Init(void) {
-  CommandSubcommands(SET_CFGUPDATE);
+bool BQ769x2_Init(void) {
+  uint16_t battery;
+  if (!CommandSubcommands(SET_CFGUPDATE))
+    return false;
   Delay_ms(100U);
+  if (BQ76952_ReadWord(BatteryStatus, &battery) != BQ_STATUS_OK ||
+      !(battery & 1U)) {
+    debug_printf("[CHG] CFGUPDATE entry not confirmed\r\n");
+    return false;
+  }
 
-  // SetRegister 在发送数据和提交校验后各等待 2 ms。
   for (size_t i = 0; i < sizeof(init_settings) / sizeof(init_settings[0]);
        ++i) {
     const BQ769x2_InitSetting *setting = &init_settings[i];
-    BQ769x2_SetRegister(setting->address, setting->value, setting->length);
+    if (!WriteSetting(setting)) {
+      debug_printf("[CHG] config write failed: 0x%04X\r\n",
+                   (unsigned)setting->address);
+      return false;
+    }
   }
 
-  CommandSubcommands(EXIT_CFGUPDATE);
+  if (!CommandSubcommands(EXIT_CFGUPDATE))
+    return false;
   Delay_ms(100U);
+  if (BQ76952_ReadWord(BatteryStatus, &battery) != BQ_STATUS_OK ||
+      (battery & 1U)) {
+    debug_printf("[CHG] CFGUPDATE exit not confirmed\r\n");
+    return false;
+  }
+  debug_printf("[CHG] BatteryStatus=0x%04X\r\n", (unsigned)battery);
+  return true;
 }
-
-// 读取 FET_EN 的函数
-// uint8_t BQ769x2_GetFET_EN(void) {
-//   uint16_t status;
-
-//   Subcommands(MANUFACTURINGSTATUS, 0x00, R);
-
-//   status = ((uint16_t)RX_32Byte[1] << 8) | RX_32Byte[0];
-
-//   return (status >> 4) & 0x01;
-// }

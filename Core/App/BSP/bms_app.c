@@ -1,6 +1,29 @@
 #include "bms_app.h"
 #include "bq76952_i2c.h"
 
+// 本工程的 VCellMode=0x0007。不能把接在未保护通道上的电芯当成第 3 节。
+static bool CheckCellInputs(void) {
+  uint16_t v1, v2, v3, v16;
+  // 退出 CFGUPDATE 后等待首轮电压转换；不把未更新的零值当成有效电压。
+  for (unsigned i = 0; i < 10; ++i) {
+    Delay_ms(100);
+    if (BQ76952_ReadWord(Cell1Voltage, &v1) != BQ_STATUS_OK ||
+        BQ76952_ReadWord(Cell2Voltage, &v2) != BQ_STATUS_OK ||
+        BQ76952_ReadWord(Cell3Voltage, &v3) != BQ_STATUS_OK ||
+        BQ76952_ReadWord(Cell16Voltage, &v16) != BQ_STATUS_OK) {
+      debug_printf("[CHG] cell input read failed\r\n");
+      return false;
+    }
+    if (v1 && v2 && (v3 || v16))
+      break;
+  }
+  debug_printf("[CHG] VC1=%d VC2=%d VC3=%d VC16=%d mV\r\n",
+               (int16_t)v1, (int16_t)v2, (int16_t)v3, (int16_t)v16);
+  // EVE 20P 标准工作窗口；这里只检查启动条件，不替代运行中的硬件保护。
+  return v1 >= 2500 && v1 < 4200 && v2 >= 2500 && v2 < 4200 &&
+         v3 >= 2500 && v3 < 4200 && (int16_t)v16 < 2500;
+}
+
 void bms_app_init(void) {
 
   debug_printf("Partial reset 00000\r\n");
@@ -36,30 +59,25 @@ void bms_app_init(void) {
                (int)HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_8),
                (int)HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_9));
 
-  debug_printf("[3] Read Battery Status command 0x12 once...\r\n");
-  // 1. 复位 BQ76952
-  CommandSubcommands(BQ769x2_RESET);
+  if (!CommandSubcommands(BQ769x2_RESET)) {
+    debug_printf("[CHG] RESET not acknowledged; skip FET commands\r\n");
+    return;
+  }
   Delay_ms(60);
 
-  // 2. 初始化寄存器，只执行一次
-  BQ769x2_Init();
-  Delay_ms(10);
-
-  // 3. 检查是否处于 FET 测试模式
-  if (BQ769x2_GetFET_EN() == 0) {
-    CommandSubcommands(FET_ENABLE);
-    Delay_ms(10);
+  if (!BQ769x2_Init()) {
+    debug_printf("[CHG] configuration failed; do not charge, check CFGUPDATE\r\n");
+    return;
   }
 
-  // 4. 再次确认 FET 控制模式
-  if (BQ769x2_GetFET_EN() == 1) {
-    // 解除充放电 MOS 的主机关断限制
-    // BQ769x2_OpenDSG();
-    BQ769x2_OpenCHG();
-
-    debug_printf("FET Enable OK\r\n");
+  if (!CheckCellInputs()) {
+    debug_printf("[CHG] check cell voltages and 3S mapping; skip FET commands\r\n");
+  } else if (!BQ769x2_EnableNormalFETControl()) {
+    debug_printf("[CHG] FET_EN not confirmed; skip FET_CONTROL\r\n");
+  } else if (!BQ769x2_OpenCHG()) {
+    debug_printf("[CHG] FET_CONTROL write failed\r\n");
   } else {
-    debug_printf("FET Enable Failed\r\n");
+    debug_printf("[CHG] CHG release sent; check FET and CC2_raw\r\n");
   }
 
   Delay_ms(10);
